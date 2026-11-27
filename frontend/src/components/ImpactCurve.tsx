@@ -8,6 +8,7 @@ import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveCont
 import { api } from '../api/client.ts'
 import type { Scenario, ScenarioEvent, SweepResult } from '../api/types.ts'
 import { ChartTooltip, Legend, paddedDomain } from './charts.tsx'
+import { useLastMutation } from '../generation.ts'
 import { ErrorNote, Loading, Note, Panel } from './ui.tsx'
 import { EVENT_KINDS, dayToDate } from '../events.ts'
 import { decimal, integer, longDate, pct, signedPct } from '../format.ts'
@@ -29,26 +30,42 @@ function leversFor(event: ScenarioEvent, scenario: Scenario): Lever[] {
 const linspace = (from: number, to: number, steps: number) =>
   [...new Set(Array.from({ length: steps }, (_, i) => Math.round(from + ((to - from) * i) / (steps - 1))))]
 
+// Výpočet křivky přežije odchod ze stránky (i přepnutí na Pokusy): stav drží globální MutationCache
+// pod klíčem běhu, ne komponenta. Po návratu se ukáže, že se pořád počítá, nebo hotová křivka.
+type SweepVars = { event_id: string; field: string; values: number[]; seeds: number; from: number; to: number; steps: string }
+const sweepKey = (runId: string) => ['sweep', runId] as const
+
 export default function ImpactCurve({ runId, scenario, names }: { runId: string; scenario: Scenario; names: (id: string) => string }) {
   const events = scenario.events
-  const [eventId, setEventId] = useState(events[0].event_id)
+  const last = useLastMutation<SweepResult, SweepVars>(sweepKey(runId))
+  const prev = last?.variables                    // formulář po návratu začne tam, kde byl poslední výpočet
+  const [eventId, setEventId] = useState(prev?.event_id ?? events[0].event_id)
   const event = events.find((e) => e.event_id === eventId) ?? events[0]
   const levers = leversFor(event, scenario)
-  const [field, setField] = useState(levers[0].field)
+  const [field, setField] = useState(prev?.field ?? levers[0].field)
   const lever = levers.find((l) => l.field === field) ?? levers[0]
-  const [from, setFrom] = useState<number>(lever.from)
-  const [to, setTo] = useState<number>(lever.to)
-  const [steps, setSteps] = useState('8')
-  const [uncertainty, setUncertainty] = useState(false)
+  const [from, setFrom] = useState<number>(prev?.from ?? lever.from)
+  const [to, setTo] = useState<number>(prev?.to ?? lever.to)
+  const [steps, setSteps] = useState(prev?.steps ?? '8')
+  const [uncertainty, setUncertainty] = useState((prev?.seeds ?? 1) > 1)
   const values = linspace(Math.min(from, to), Math.max(from, to), Number(steps))
   const seeds = uncertainty ? 5 : 1
-  const run = useMutation({ mutationFn: () => api.sweep(runId, { event_id: event.event_id, field, values, seeds }) })
+  const run = useMutation({
+    mutationKey: sweepKey(runId), gcTime: Infinity,
+    mutationFn: (v: SweepVars) => api.sweep(runId, { event_id: v.event_id, field: v.field, values: v.values, seeds: v.seeds }),
+  })
+  const start = () => run.mutate({ event_id: event.event_id, field, values, seeds, from, to, steps })
+  const pending = last?.status === 'pending'
+
+  // výsledek se popisuje podle parametrů, se kterými se počítal (formulář mezitím mohl změnit páku)
+  const shownEvent = events.find((e) => e.event_id === prev?.event_id) ?? event
+  const shownLever = leversFor(shownEvent, scenario).find((l) => l.field === prev?.field) ?? lever
+  const xLabel = (v: number) => (shownLever.field === 'start_day' ? longDate(dayToDate(scenario, v)) : `${v} ${shownLever.unit}`)
 
   const pickLever = (next: string, ev = event) => {
     const l = leversFor(ev, scenario).find((x) => x.field === next) ?? leversFor(ev, scenario)[0]
-    setField(l.field); setFrom(l.from); setTo(l.to); run.reset()
+    setField(l.field); setFrom(l.from); setTo(l.to)
   }
-  const xLabel = (v: number) => (field === 'start_day' ? longDate(dayToDate(scenario, v)) : `${v} ${lever.unit}`)
   const eventLabel = (e: ScenarioEvent) => {
     const id = e.params[EVENT_KINDS[e.type].entity]
     return `${EVENT_KINDS[e.type].label}: ${id == null ? 'celá síť' : names(String(id))}`
@@ -70,13 +87,13 @@ export default function ImpactCurve({ runId, scenario, names }: { runId: string;
         <div className="row between">
           <Checkbox checked={uncertainty} onChange={(e) => setUncertainty(e.currentTarget.checked)}
             label="S nejistotou: každý bod 5× s jinou náhodou (pásmo 10.–90. percentil)" />
-          <Button leftSection={<Play size={14} />} loading={run.isPending} onClick={() => run.mutate()}>Spočítat křivku</Button>
+          <Button leftSection={<Play size={14} />} loading={pending} onClick={start}>Spočítat křivku</Button>
         </div>
         <span className="hint">{values.length} {values.length < 5 ? 'hodnoty' : 'hodnot'}: {values.map((v) => (field === 'start_day' ? dayToDate(scenario, v).slice(5) : v)).join(', ')} · {values.length * seeds + seeds} simulací, asi {Math.max(2, Math.round((values.length * seeds + seeds) * 0.3))} s</span>
       </Panel>
-      {run.isPending && <Loading timer title="Simuluji svět pro každou hodnotu" />}
-      {run.isError && <ErrorNote title="Křivku se nepodařilo spočítat" error={run.error} onRetry={() => run.mutate()} />}
-      {run.data && <CurveResult result={run.data} xLabel={xLabel} lever={lever} />}
+      {pending && <Loading timer since={last?.submittedAt} title="Simuluji svět pro každou hodnotu" text="Můžete mezitím přejít jinam, výpočet poběží dál a výsledek tu najdete." />}
+      {last?.status === 'error' && <ErrorNote title="Křivku se nepodařilo spočítat" error={last.error} onRetry={() => prev && run.mutate(prev)} />}
+      {last?.status === 'success' && last.data && <CurveResult result={last.data} xLabel={xLabel} lever={shownLever} />}
     </>
   )
 }
