@@ -1,14 +1,14 @@
 // Scénář – dvě cesty: „z pár vět“ (rovnou dataset) nebo krok po kroku (text → interpretace → úprava → generování).  Vlastník: David.  Zadání: docs/tasks/03_david_ui.md
 import { Accordion, Button, NumberInput, SegmentedControl, Select, TextInput, Textarea } from '@mantine/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowRight, CalendarRange, MessageSquareText, PenLine, Plus, Settings2, Sparkles } from 'lucide-react'
+import { ArrowRight, CalendarRange, MessageSquareText, PenLine, Plus, Settings2, Sparkles, Undo2, Wand2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client.ts'
 import type { RunResult, Scenario, ScenarioEvent, StoryResult } from '../api/types.ts'
 import EventEditor, { Timeline } from '../components/EventEditor.tsx'
 import { ErrorNote, Loading, Note, PageHeader, Panel, Tag } from '../components/ui.tsx'
-import { EVENT_KINDS, isValidDate } from '../events.ts'
+import { COMPANY_FIELDS, EVENT_KINDS, brokenEvents, describeChanges, entityLabel, isValidDate } from '../events.ts'
 import { CREATE_KEY, STORY_KEY, useLastMutation } from '../generation.ts'
 import { useRunState } from '../RunState.tsx'
 
@@ -19,6 +19,15 @@ const QUICK_EXAMPLES = [
   { label: 'Nic se nestalo', text: '12 prodejen ve 4 regionech, půl roku 2026. Nic mimořádného se nestalo.' },
 ]
 
+// úprava větou v režimu krok po kroku – co jde říct (firma, období, obtížnost i události)
+const EDIT_EXAMPLES = [
+  '30 prodejen v 6 regionech',
+  'Celý rok 2025, těžká obtížnost',
+  'Přidej reklamní kampaň v dubnu na 3 týdny',
+  'Zpoždění ať je jen 4 dny a začne v únoru',
+  'Odeber všechny události',
+]
+
 const EXAMPLE_LABEL: Record<string, string> = { supplier_delay: 'Zpoždění dodavatele', price_war: 'Cenová válka', combo: 'Kombinace', no_event: 'Nic se nestalo' }
 const STATUS = {
   supported: { tone: 'green', label: 'Rozumím celému zadání' },
@@ -27,9 +36,9 @@ const STATUS = {
 } as const
 
 // rozepsaná práce přežije přechod na jinou stránku a zpět i přenačtení (F5, HMR) – drží ji sessionStorage
-type Draft = { mode: string; quick: string; story: string; scenario: Scenario | null }
+type Draft = { mode: string; quick: string; story: string; edit: string; scenario: Scenario | null }
 const DRAFT_KEY = 'story2data.scenario-draft'
-const draft: Draft = { mode: 'quick', quick: '', story: '', scenario: null, ...loadDraft() }   // začíná prázdné, příklady jsou na kliknutí
+const draft: Draft = { mode: 'quick', quick: '', story: '', edit: '', scenario: null, ...loadDraft() }   // začíná prázdné, příklady jsou na kliknutí
 function loadDraft(): Partial<Draft> {
   try { return JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? '{}') as Partial<Draft> } catch { return {} }
 }
@@ -61,7 +70,10 @@ export default function ScenarioPage() {
   const [interpreted, setInterpreted] = useState(false)
   const [revision, setRevision] = useState(0) // po výměně scénáře se editory událostí založí znovu
   const [openEvent, setOpenEvent] = useState<string | null>(null)
-  useEffect(() => { saveDraft({ mode, quick: quickText, story, scenario }) }, [mode, quickText, story, scenario])
+  const [instruction, setInstruction] = useState(draft.edit)
+  // poslední úprava větou: co se změnilo + předchozí scénář pro „Vrátit zpět“
+  const [lastEdit, setLastEdit] = useState<{ text: string; prev: Scenario; changes: string[] } | null>(null)
+  useEffect(() => { saveDraft({ mode, quick: quickText, story, edit: instruction, scenario }) }, [mode, quickText, story, instruction, scenario])
 
   const replaceScenario = (next: Scenario) => { setScenario(next); setOpenEvent(null); setRevision((r) => r + 1) }
   useEffect(() => {
@@ -75,7 +87,20 @@ export default function ScenarioPage() {
   const openRun = (runId: string, page: 'data' | 'investigation') => { setRunId(runId); navigate(`/${page}?run=${encodeURIComponent(runId)}`) }
   const refreshRuns = () => queryClient.invalidateQueries({ queryKey: ['runs'] })
 
-  const interpret = useMutation({ mutationFn: () => api.interpret(story, scenario ?? undefined), onSuccess: (next) => { replaceScenario(next); setInterpreted(true) } })
+  // text -> celý scénář (firma, období, obtížnost i události); co text neuvádí, zůstane z formuláře
+  const interpret = useMutation({ mutationFn: () => api.scenarioFromText(story, scenario ?? undefined), onSuccess: (next) => { replaceScenario(next); setInterpreted(true); setLastEdit(null) } })
+  // věta -> úprava současného scénáře (co věta nezmíní, zůstane)
+  const edit = useMutation({
+    mutationFn: ({ text, current }: { text: string; current: Scenario }) => api.editScenario(text, current),
+    onSuccess: (next, { text, current }) => {
+      replaceScenario(next)
+      setInterpreted(false)
+      setLastEdit({ text, prev: current, changes: describeChanges(current, next, baseline.data) })
+      if (next.interpretation.status !== 'unsupported') setInstruction('')
+    },
+  })
+  const runEdit = (text: string) => { if (scenario && text.trim() && !edit.isPending) edit.mutate({ text: text.trim(), current: scenario }) }
+  const undoEdit = () => { if (lastEdit) { replaceScenario(lastEdit.prev); setLastEdit(null) } }
   // Generování přežije odchod ze stránky: výsledek se zapíše do draftu a seznamu běhů vždy (callback mutace),
   // ale přesměrování jen když uživatel na stránce pořád je (callback z mutate() se po odmontování nevolá).
   const quick = useMutation({
@@ -98,6 +123,7 @@ export default function ScenarioPage() {
   })
   const runCreate = (s: Scenario) => create.mutate(s, { onSuccess: (run) => openRun(run.run_id, 'data') })
 
+  const broken = scenario ? brokenEvents(scenario, baseline.data) : []
   const update = (change: (current: Scenario) => Scenario) => setScenario((current) => (current ? change(current) : current))
   const addEvent = () => {
     if (!scenario) return
@@ -153,15 +179,42 @@ export default function ScenarioPage() {
                 <span className="hint">Vzory:</span>
                 {examples.data.map((example) => (
                   <button type="button" className="pill" key={example.scenario_id} aria-pressed={scenario.scenario_id === example.scenario_id}
-                    onClick={() => { replaceScenario(structuredClone(example)); setStory(example.interpretation.source_text); setInterpreted(false) }}>
+                    onClick={() => { replaceScenario(structuredClone(example)); setStory(example.interpretation.source_text); setInterpreted(false); setLastEdit(null) }}>
                     {EXAMPLE_LABEL[example.scenario_id] ?? example.scenario_id}
                   </button>
                 ))}
               </div>
               <Textarea aria-label="Příběh firmy" autosize minRows={3} value={story} onChange={(e) => setStory(e.currentTarget.value)} />
-              <div className="row end"><Button variant="default" leftSection={<Sparkles size={14} />} loading={interpret.isPending} disabled={!story.trim()} onClick={() => interpret.mutate()}>Převést na parametry</Button></div>
+              <div className="row between">
+                <span className="hint">Nastaví firmu, období, obtížnost i události. Co text neuvádí, zůstane z formuláře níže.</span>
+                <Button variant="default" leftSection={<Sparkles size={14} />} loading={interpret.isPending} disabled={!story.trim() || edit.isPending} onClick={() => interpret.mutate()}>Převést na parametry</Button>
+              </div>
               {interpret.isError && <ErrorNote title="Text se nepodařilo převést" error={interpret.error} />}
               {interpreted && !interpret.isPending && <Interpretation scenario={scenario} />}
+            </Panel>
+
+            <Panel icon={Wand2} title="Upravit větou" subtitle="Napište, co změnit: velikost firmy, období, obtížnost, přidat, upravit nebo odebrat událost. Co nezmíníte, zůstane.">
+              <form className="row" onSubmit={(e) => { e.preventDefault(); runEdit(instruction) }}>
+                <TextInput style={{ flex: 1 }} aria-label="Co změnit" placeholder="Např. 30 prodejen, celý rok 2025 a přidej kampaň v Praze v dubnu"
+                  value={instruction} onChange={(e) => setInstruction(e.currentTarget.value)} disabled={edit.isPending || interpret.isPending} />
+                <Button type="submit" leftSection={<Wand2 size={14} />} loading={edit.isPending} disabled={!instruction.trim() || interpret.isPending}>Upravit</Button>
+              </form>
+              <div className="row">
+                <span className="hint">Zkuste:</span>
+                {EDIT_EXAMPLES.map((text) => (
+                  <button type="button" className="pill" key={text} disabled={edit.isPending || interpret.isPending} onClick={() => { setInstruction(text); runEdit(text) }}>{text}</button>
+                ))}
+              </div>
+              {edit.isError && <ErrorNote title="Úpravu se nepodařilo provést" error={edit.error} onRetry={() => runEdit(edit.variables?.text ?? instruction)} />}
+              {lastEdit && !edit.isPending && (
+                <div className="stack tight">
+                  <Interpretation scenario={scenario} />
+                  {lastEdit.changes.length > 0
+                    ? <Note tone="neutral" title={`Změněno podle „${lastEdit.text}“:`}><ul className="change-list">{lastEdit.changes.map((c) => <li key={c}>{c}</li>)}</ul></Note>
+                    : <Note tone="neutral" title={`„${lastEdit.text}“`}>Parametry zůstaly beze změny.</Note>}
+                  <div className="row end"><Button variant="default" size="compact-sm" leftSection={<Undo2 size={13} />} onClick={undoEdit}>Vrátit zpět</Button></div>
+                </div>
+              )}
             </Panel>
 
             <Panel icon={Settings2} title="2. Firma a období">
@@ -173,8 +226,12 @@ export default function ScenarioPage() {
                   data={[{ value: 'easy', label: 'Lehká' }, { value: 'medium', label: 'Střední' }, { value: 'hard', label: 'Těžká' }]}
                   onChange={(v) => v && update((s) => ({ ...s, difficulty: v as Scenario['difficulty'] }))} />
                 <NumberInput label="Číslo náhody (seed)" value={scenario.seed} onChange={(v) => update((s) => ({ ...s, seed: Number(v) || 0 }))} />
+                {COMPANY_FIELDS.map((f) => (
+                  <NumberInput key={f.key} label={f.label} min={f.min} max={f.max} thousandSeparator=" " value={scenario.company[f.key]}
+                    onChange={(v) => { if (typeof v === 'number') update((s) => ({ ...s, company: { ...s.company, [f.key]: Math.min(f.max, Math.max(f.min, v)) } })) }} />
+                ))}
               </div>
-              <p className="hint">Vyšší obtížnost znamená víc šumu v datech. Stejné číslo náhody dá pokaždé stejná data.</p>
+              <p className="hint">Vyšší obtížnost znamená víc šumu v datech. Stejné číslo náhody dá pokaždé stejná data. Na každý region připadá aspoň jedna prodejna.</p>
             </Panel>
 
             <Panel icon={CalendarRange} title="3. Události" subtitle="Co se stane a kdy. Kliknutím na událost ji upravíte."
@@ -182,6 +239,11 @@ export default function ScenarioPage() {
               {scenario.events.length > 0 ? <Timeline scenario={scenario} baseline={baseline.data} />
                 : <p className="body-text">Žádná událost. Vznikne klidný svět, na kterém jde ověřit, že analýza nehlásí falešný poplach.</p>}
               {baseline.isError && <ErrorNote title="Seznam dodavatelů a regionů se nepodařilo načíst" error={baseline.error} onRetry={() => void baseline.refetch()} />}
+              {broken.length > 0 && (
+                <Note tone="amber" title="Některé události odkazují na něco, co ve firmě po změně velikosti není">
+                  {broken.map((e) => <div key={e.event_id}>{EVENT_KINDS[e.type].label}: {entityLabel(e, baseline.data)}. Vyberte v události jiného dodavatele nebo region.</div>)}
+                </Note>
+              )}
               {scenario.events.length > 0 && (
                 <Accordion variant="separated" chevronPosition="right" value={openEvent} onChange={setOpenEvent}>
                   {scenario.events.map((event, index) => (
@@ -199,7 +261,7 @@ export default function ScenarioPage() {
               <div className="row">
                 <Tag>{scenario.company.n_stores} prodejen</Tag><Tag>{scenario.period.days} dní</Tag><Tag>událostí: {scenario.events.length}</Tag>
               </div>
-              <Button loading={createPending} onClick={() => runCreate(scenario)} rightSection={<ArrowRight size={15} />}>Vytvořit data</Button>
+              <Button loading={createPending} disabled={broken.length > 0 || edit.isPending || interpret.isPending} onClick={() => runCreate(scenario)} rightSection={<ArrowRight size={15} />}>Vytvořit data</Button>
             </div>
           </>
       )}

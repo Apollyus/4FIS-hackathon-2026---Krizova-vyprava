@@ -742,3 +742,12 @@ body {
   padding: 14px;
 }
 .home-step > p { flex: 1; }      /* text pod nadpisem, odkazy vždy dole */
+
+/* shrnutí změn po „Upravit větou“ */
+.change-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.change-list li {
+  margin: 2px 0;
+}

@@ -36,6 +36,12 @@ export const api = {
     USE_MOCK ? mocks.baseline() : post('/baseline', scenario),
   interpret: (text: string, base?: Scenario): Promise<Scenario> =>
     USE_MOCK ? mocks.interpret(text) : post('/interpret', { text, base }),
+  /** Krok po kroku: pár vět -> celý scénář (firma, období, události), nic nespouští. */
+  scenarioFromText: (text: string, base?: Scenario): Promise<Scenario> =>
+    USE_MOCK ? mocks.interpret(text) : post('/scenario/from-text', { text, base }),
+  /** Krok po kroku: současný scénář + věta, co změnit -> nový scénář. */
+  editScenario: (instruction: string, scenario: Scenario): Promise<Scenario> =>
+    USE_MOCK ? mocks.editScenario(instruction, scenario) : post('/scenario/edit', { instruction, scenario }),
   // pár vět -> scénář + hotový běh (POST /api/story)
   story: (text: string, force = false): Promise<StoryResult> =>
     USE_MOCK

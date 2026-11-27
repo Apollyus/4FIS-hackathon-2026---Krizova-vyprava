@@ -16,6 +16,7 @@ uživatel to v UI vidí. Nic se netiše nepřekládá: nepodporované věty jdou
 """
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from datetime import date
@@ -356,3 +357,160 @@ def generate(text: str, base: Scenario | None = None, force: bool = False) -> tu
         raise ValueError("Z textu nejde poskládat žádnou podporovanou událost: "
                          + "; ".join(sc.interpretation.unsupported_parts or ["nic nerozpoznáno"]))
     return sc, run(sc, force=force)
+
+
+# ======================================================================================= úprava větou
+# Krok po kroku v UI: uživatel má hotový scénář a napíše jednu větu, co změnit („30 prodejen“,
+# „přidej kampaň v dubnu“, „zpoždění jen 4 dny“, „bez cenové války“). Výsledek = celý nový scénář;
+# co věta nezmiňuje, zůstane beze změny.
+
+_EDIT_SETUP_SYSTEM = """\
+Upravuješ nastavení simulace maloobchodní sítě podle pokynu uživatele. Dostaneš současné nastavení a pokyn.
+Vrať JEN hodnoty, které pokyn mění. Všechno, co pokyn nezmiňuje, nastav na null (zůstane beze změny).
+Pokyny k událostem (dodavatel, konkurence, kampaň, zpoždění, zlevnění…) IGNORUJ – zpracuje je jiný krok.
+Relativní pokyny přepočítej ze současné hodnoty („dvakrát víc prodejen“, „o 2 regiony víc“, „o měsíc delší“).
+- n_regions 1–8, n_stores 2–60, n_suppliers 2–30, n_categories 3–20, n_products 20–1000, n_customers 100–200000
+- period_start YYYY-MM-DD = začátek sledovaného období; period_days 28–730 („půl roku“ = 182, „rok“ = 365)
+- difficulty easy | medium | hard; seed = číslo náhody
+- notes: jedna krátká poznámka česky ke každé změněné hodnotě; o událostech ani o tom, co se nemění, nepiš nic."""
+
+_EDIT_EVENTS_RULES = """\
+REŽIM ÚPRAVY: Dostaneš současné události scénáře a pokyn uživatele. Vrať KOMPLETNÍ nový seznam událostí:
+- události, kterých se pokyn netýká, vrať PŘESNĚ beze změny (stejný typ, role, dny i parametry);
+- „přidej…“ = nová událost navíc; „odeber/zruš/bez…“ = událost vynech; „změň/ať je/posuň…“ = uprav jen zmíněná pole;
+- když se změnilo období nebo firma a některá událost už nesedí (start_day mimo období, neexistující ID),
+  oprav ji co nejméně (nejbližší platná hodnota) a napiš to do notes;
+- pokyn, který se týká jen velikosti firmy/období/obtížnosti, NENÍ nepodporovaný – události nech beze změny;
+- status: "supported" = pokyn jsi provedl celý (i když vede k nule událostí); "partial" = jen část
+  (zbytek do unsupported_parts); "unsupported" = z pokynu nešlo udělat nic.
+- notes: krátce česky jen to, co jsi u událostí opravdu změnil (přidal, odebral, upravil, opravil);
+  nepiš nic o firmě/období ani o událostech, které zůstaly beze změny. Bez změny událostí = prázdné notes."""
+
+
+def _settings_text(sc: Scenario) -> str:
+    c, p = sc.company, sc.period
+    return (f"firma „{c.name}“, regionů {c.n_regions}, prodejen {c.n_stores}, dodavatelů {c.n_suppliers}, "
+            f"kategorií {c.n_categories}, produktů {c.n_products}, zákazníků {c.n_customers}; "
+            f"období od {p.start.isoformat()}, {p.days} dní; obtížnost {sc.difficulty}; seed {sc.seed}")
+
+
+def _events_text(sc: Scenario) -> str:
+    events = [e.model_dump(exclude={"event_id"}) for e in sc.events]
+    return json.dumps(events, ensure_ascii=False) if events else "(žádné události)"
+
+
+def _with_setup(setup: dict, current: Scenario) -> Scenario:
+    """_apply_setup, ale s ponecháním současných událostí (zatím bez kontroly – tu udělá krok událostí)."""
+    sc = _apply_setup(setup, current)
+    return sc.model_copy(update={"events": current.events})
+
+
+def _repair_events(sc: Scenario, baseline: Baseline, notes: list[str]) -> list[dict]:
+    """Události po změně firmy/období: mimo období vypadnou, neexistující ID -> první platné."""
+    suppliers, regions = list(baseline.suppliers["supplier_id"]), list(baseline.regions["region_id"])
+    out = []
+    for e in sc.events:
+        ev = e.model_dump(mode="json")
+        if ev["start_day"] >= sc.period.days:
+            notes.append(f"Událost {EVENT_LABEL[ev['type']]} začínala až po konci období, vypadla.")
+            continue
+        if ev["duration_days"] is not None:
+            ev["duration_days"] = max(1, min(ev["duration_days"], sc.period.days - ev["start_day"]))
+        p = ev["params"]
+        if ev["type"] == "supplier_delay" and p.get("supplier_id") not in suppliers:
+            notes.append(f"Dodavatel {p.get('supplier_id')} ve firmě není, použit {suppliers[0]}.")
+            p["supplier_id"] = suppliers[0]
+        if p.get("region_id") is not None and p["region_id"] not in regions:
+            notes.append(f"Region {p['region_id']} ve firmě není, použit {regions[0]}.")
+            p["region_id"] = regions[0]
+        out.append(ev)
+    return out
+
+
+EVENT_LABEL = {"supplier_delay": "zpoždění dodavatele", "competitor_price_war": "cenová válka",
+               "marketing_campaign": "kampaň"}
+_MAIN_PARAM = {"supplier_delay": "max_delay_days", "competitor_price_war": "price_cut_pct",
+               "marketing_campaign": "traffic_uplift_pct"}
+_REMOVE = ["odeber", "odstran", "smaz", "zrus", "vyhod", "bez ", "zadn", "nech pryc"]
+_ADD = ["pridej", "pridat", "dalsi", "navic", "nov", "jeste", "i "]
+
+
+def _edit_heuristic(instruction: str, current: Scenario) -> Scenario:
+    """Úprava větou bez LLM: setup z věty, události přidat / odebrat / změnit hlavní číslo. Vždy "partial"."""
+    setup = _setup_heuristic(instruction)
+    setup["company_name"] = None                     # heuristika by jméno hádala z uvozovek – při úpravě radši ne
+    sc = _with_setup(setup, current)
+    baseline = build_baseline(sc)
+    notes = ["Bez LLM: úprava rozpoznána jednoduchou heuristikou (čísla, klíčová slova)."]
+    events = _repair_events(sc, baseline, notes)
+    t = _prep(instruction)
+    kinds = [k for k in ("supplier_delay", "competitor_price_war", "marketing_campaign") if _has(t, _KW[k])]
+    unsupported = [instruction] if _has(t, _UNSUPPORTED) else []
+    if _has(t, _REMOVE) and (kinds or _has(t, ["udalost", "vsechno", "vse"])):
+        drop = set(kinds) or set(_MAIN_PARAM)
+        events = [e for e in events if e["type"] not in drop]
+        notes.append("Odebráno: " + ", ".join(EVENT_LABEL[k] for k in sorted(drop)) + ".")
+    elif kinds and not unsupported:
+        new = _events_heuristic(instruction, sc.model_copy(update={"events": []}), baseline)
+        for ev in (e.model_dump(mode="json") for e in new.events):
+            same = next((e for e in events if e["type"] == ev["type"]), None)
+            if same is None or _has(t, _ADD):
+                events.append(ev)
+                notes.append(f"Přidáno: {EVENT_LABEL[ev['type']]}.")
+                continue
+            # změna existující události: jen to, co věta opravdu obsahuje (číslo, měsíc)
+            key = _MAIN_PARAM[ev["type"]]
+            if re.search(r"\d+\s*(?:%|procent|dn|den|dny)", t):
+                same["params"][key] = ev["params"][key]
+                notes.append(f"Změněno: {EVENT_LABEL[ev['type']]}, síla {ev['params'][key]}.")
+            if _month_day(t, sc) is not None:
+                same["start_day"] = ev["start_day"]
+                notes.append(f"Změněno: {EVENT_LABEL[ev['type']]}, začátek den {ev['start_day']}.")
+    for i, ev in enumerate(events, 1):
+        ev["event_id"] = f"E{i}"
+    changed = any(setup.get(k) is not None for k in _SETUP_SCHEMA["required"] if k != "notes")
+    status = "partial" if (changed or kinds) else "unsupported"
+    data = sc.model_dump(mode="json")
+    data["events"] = events
+    data["interpretation"] = {"status": status, "source_text": current.interpretation.source_text,
+                              "notes": notes, "unsupported_parts": unsupported}
+    return Scenario.model_validate(data)
+
+
+def edit_scenario(instruction: str, current: Scenario) -> Scenario:
+    """Současný scénář + věta, co změnit -> nový scénář. Nic nespouští.
+
+    S LLM: 1) setup (jen změněné hodnoty, null = beze změny), 2) události přes prompt interpreteru
+    v režimu úpravy (dostane současné události). Výstup kontroluje interpreterův _assemble (ID, období,
+    parametry) s jedním opravným pokusem. Bez LLM: _edit_heuristic.
+    """
+    from story2data.llm import interpreter as interp      # Michal: prompt, schéma a kontrola událostí
+
+    instruction = instruction.strip()
+    try:
+        setup = complete_json(_EDIT_SETUP_SYSTEM,
+                              f"Současné nastavení: {_settings_text(current)}\n\nPokyn:\n{instruction}", _SETUP_SCHEMA)
+    except LLMUnavailable:
+        return _edit_heuristic(instruction, current)
+    sc = _with_setup(setup, current)
+    baseline = build_baseline(sc)
+    system = interp.build_system_prompt(baseline, sc) + "\n\n" + _EDIT_EVENTS_RULES
+    user = f"Současné události:\n{_events_text(current)}\n\nPokyn:\n{instruction}"
+    try:
+        out = interp.complete_json(system, user, interp._OUTPUT_SCHEMA)
+        try:
+            result = interp._assemble(out, current.interpretation.source_text, baseline, sc)
+        except ValueError as e:                          # 1 retry s chybovou hláškou
+            out = interp.complete_json(system, f"{user}\n\nTvoje předchozí odpověď:\n{json.dumps(out, ensure_ascii=False)}"
+                                               f"\n\nByla neplatná: {e}\nOprav ji podle pravidel.", interp._OUTPUT_SCHEMA)
+            try:
+                result = interp._assemble(out, current.interpretation.source_text, baseline, sc)
+            except ValueError as e2:
+                raise interp.InterpretError(f"Úpravu se nepodařilo provést: {e2}") from e2
+    except LLMUnavailable:
+        return _edit_heuristic(instruction, current)
+    unsupported = list(result.interpretation.unsupported_parts)
+    status = "partial" if unsupported else ("unsupported" if out.get("status") == "unsupported" else "supported")
+    notes = [str(n) for n in setup.get("notes", [])] + list(result.interpretation.notes)
+    result.interpretation = result.interpretation.model_copy(update={"status": status, "notes": notes})
+    return result
