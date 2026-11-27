@@ -174,6 +174,44 @@ def interpret(body: InterpretIn) -> dict:
         raise HTTPException(422, f"Scénář se nepodařilo interpretovat: {exc}") from exc
 
 
+class ScenarioTextIn(BaseModel):
+    text: str
+    base: Scenario | None = None
+
+
+class ScenarioEditIn(BaseModel):
+    instruction: str
+    scenario: Scenario
+
+
+@app.post("/api/scenario/from-text")
+def scenario_from_text(body: ScenarioTextIn) -> dict:
+    """Krok po kroku: pár vět -> celý scénář (firma, období, obtížnost i události), nic nespouští."""
+    from story2data.story import scenario_from_story
+
+    try:
+        return to_json(scenario_from_story(body.text, body.base))
+    except NotImplementedError as exc:
+        raise unavailable(exc) from exc
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(422, f"Scénář se nepodařilo interpretovat: {exc}") from exc
+
+
+@app.post("/api/scenario/edit")
+def scenario_edit(body: ScenarioEditIn) -> dict:
+    """Krok po kroku: současný scénář + věta, co změnit -> nový scénář (co věta nezmíní, zůstane)."""
+    from story2data.story import edit_scenario
+
+    if not body.instruction.strip():
+        raise HTTPException(422, "Napište, co se má změnit.")
+    try:
+        return to_json(edit_scenario(body.instruction, body.scenario))
+    except NotImplementedError as exc:
+        raise unavailable(exc) from exc
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(422, f"Úpravu se nepodařilo provést: {exc}") from exc
+
+
 class StoryIn(BaseModel):
     text: str
     force: bool = False

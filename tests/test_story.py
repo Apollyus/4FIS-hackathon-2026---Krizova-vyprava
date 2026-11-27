@@ -138,3 +138,61 @@ def test_generate_end_to_end(tmp_path, monkeypatch):
     assert sc.company.n_stores == 8 and sc.period.days == 182
     assert all(c.passed for c in res.checks), [c for c in res.checks if not c.passed]
     assert (tmp_path / res.run_id / "dataset.sqlite").exists()
+
+
+# ---------------------------------------------------------------- úprava větou (krok po kroku)
+def _example(name="supplier_delay"):
+    from story2data.config import EXAMPLES_DIR
+    from story2data.scenario import Scenario
+    return Scenario.load(str(EXAMPLES_DIR / f"{name}.json"))
+
+
+def test_edit_heuristic_changes_only_what_is_said():
+    base = _example()
+    sc = story.edit_scenario("Zvětši síť na 30 prodejen v 6 regionech, celý rok 2025.", base)
+    assert (sc.company.n_stores, sc.company.n_regions, sc.period.days) == (30, 6, 365)
+    assert sc.company.n_suppliers == base.company.n_suppliers and sc.seed == base.seed
+    assert [e.params for e in sc.events] == [e.params for e in base.events]      # události beze změny
+    assert sc.interpretation.source_text == base.interpretation.source_text
+
+
+def test_edit_heuristic_add_change_remove_events():
+    base = _example()
+    sc = story.edit_scenario("Zpoždění ať je jen 3 dny.", base)
+    assert next(e for e in sc.events if e.type == "supplier_delay").params["max_delay_days"] == 3
+    sc = story.edit_scenario("Přidej cenovou válku v Brně od dubna o 20 %.", base)
+    pw = next(e for e in sc.events if e.type == "competitor_price_war")
+    assert pw.params["price_cut_pct"] == 20 and pw.start_day == 90 and len(sc.events) == 3
+    sc = story.edit_scenario("Odeber kampaň.", base)
+    assert [e.type for e in sc.events] == ["supplier_delay"]
+
+
+def test_edit_shorter_period_drops_events_after_end():
+    sc = story.edit_scenario("Ať je to jen 5 týdnů.", _example())
+    assert sc.period.days == 35 and all(e.start_day < 35 for e in sc.events)
+
+
+def test_edit_llm_path_keeps_unmentioned_settings(monkeypatch):
+    base = _example()
+    seen = {}
+
+    def fake_setup(system, user, schema, timeout_s=30.0):
+        seen["setup_user"] = user
+        return {k: None for k in story._SETUP_SCHEMA["required"]} | {"n_stores": 24, "notes": ["prodejen 24"]}
+
+    def fake_events(system, user, schema, timeout_s=30.0):
+        seen["events_user"] = user
+        assert "REŽIM ÚPRAVY" in system
+        return {"events": [{"type": "supplier_delay", "role": "cause", "start_day": 59, "ramp_days": 21,
+                            "duration_days": None, "params": {"supplier_id": "SUP03", "max_delay_days": 4,
+                                                              "region_id": None, "price_cut_pct": None,
+                                                              "traffic_uplift_pct": None}}],
+                "status": "supported", "notes": ["zpoždění 4 dny, kampaň odebrána"], "unsupported_parts": []}
+
+    monkeypatch.setattr(story, "complete_json", fake_setup)
+    monkeypatch.setattr(interpreter, "complete_json", fake_events)
+    sc = story.edit_scenario("24 prodejen, zpoždění 4 dny, bez kampaně", base)
+    assert "prodejen 12" in seen["setup_user"] and "SUP03" in seen["events_user"]   # LLM vidí současný stav
+    assert sc.company.n_stores == 24 and sc.company.n_regions == base.company.n_regions
+    assert sc.period == base.period and [e.type for e in sc.events] == ["supplier_delay"]
+    assert sc.interpretation.status == "supported" and sc.interpretation.notes == ["prodejen 24", "zpoždění 4 dny, kampaň odebrána"]

@@ -1,6 +1,7 @@
 // Popis typů událostí (české názvy, jednotky, výchozí hodnoty) a převody den <-> datum.
 import { Megaphone, Tags, Truck, type LucideIcon } from 'lucide-react'
 import type { BaselineSummary, EventType, Scenario, ScenarioEvent } from './api/types.ts'
+import { longDate } from './format.ts'
 
 type EventKind = {
   label: string; icon: LucideIcon; param: string; strength: string; unit: string; max: number; initial: number
@@ -48,4 +49,77 @@ export function isValidDate(value: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
   const year = Number(value.slice(0, 4))
   return year >= 2000 && year <= 2100 && Number.isFinite(Date.parse(`${value}T00:00:00Z`))
+}
+
+/** Pole firmy, která jdou nastavit (popisek, meze podle scenario.Company). */
+export const COMPANY_FIELDS = [
+  { key: 'n_regions', label: 'Regiony', min: 1, max: 8 },
+  { key: 'n_stores', label: 'Prodejny', min: 2, max: 60 },
+  { key: 'n_suppliers', label: 'Dodavatelé', min: 2, max: 30 },
+  { key: 'n_categories', label: 'Kategorie zboží', min: 3, max: 20 },
+  { key: 'n_products', label: 'Produkty', min: 20, max: 1000 },
+  { key: 'n_customers', label: 'Zákazníci', min: 100, max: 200000 },
+] as const
+
+const DIFFICULTY: Record<Scenario['difficulty'], string> = { easy: 'lehká', medium: 'střední', hard: 'těžká' }
+
+/** Událost jednou větou: „Cenová válka, Jižní Morava: 20 %, od 1. 4. 2026 do konce období“. */
+export function describeEvent(scenario: Scenario, event: ScenarioEvent, baseline?: BaselineSummary) {
+  const kind = EVENT_KINDS[event.type]
+  const end = event.duration_days ? longDate(dayToDate(scenario, Math.min(scenario.period.days, event.start_day + event.duration_days) - 1)) : 'konce období'
+  const decoy = event.role === 'decoy' ? ' (falešná stopa)' : ''
+  return `${kind.label}, ${entityLabel(event, baseline)}: ${event.params[kind.param]} ${kind.unit}, od ${longDate(dayToDate(scenario, event.start_day))} do ${end}${decoy}`
+}
+
+/** Co se mezi dvěma scénáři změnilo, česky po řádcích (pro shrnutí po „Upravit větou“). */
+export function describeChanges(before: Scenario, after: Scenario, baseline?: BaselineSummary): string[] {
+  const out: string[] = []
+  const diff = (label: string, a: string | number, b: string | number) => { if (a !== b) out.push(`${label}: ${a} → ${b}`) }
+  diff('Název firmy', before.company.name, after.company.name)
+  for (const f of COMPANY_FIELDS) diff(f.label, before.company[f.key], after.company[f.key])
+  diff('Začátek období', longDate(before.period.start), longDate(after.period.start))
+  diff('Délka období (dny)', before.period.days, after.period.days)
+  diff('Obtížnost', DIFFICULTY[before.difficulty], DIFFICULTY[after.difficulty])
+  diff('Číslo náhody', before.seed, after.seed)
+  // události párujeme podle typu a dodavatele/regionu (ID se po úpravě přečíslují), pak podle pořadí v typu
+  const left = [...after.events]
+  const take = (e: ScenarioEvent) => {
+    const entity = (x: ScenarioEvent) => x.params[EVENT_KINDS[x.type].entity] ?? null
+    const i = left.findIndex((x) => x.type === e.type && entity(x) === entity(e))
+    const j = i >= 0 ? i : left.findIndex((x) => x.type === e.type)
+    return j >= 0 ? left.splice(j, 1)[0] : undefined
+  }
+  for (const old of before.events) {
+    const next = take(old)
+    if (!next) { out.push(`− ${describeEvent(before, old, baseline)}`); continue }
+    const parts = eventParts(before, old, baseline)
+    const nextParts = eventParts(after, next, baseline)
+    const changed = (Object.keys(parts) as (keyof typeof parts)[]).filter((k) => parts[k] !== nextParts[k]).map((k) => `${k} ${parts[k]} → ${nextParts[k]}`)
+    if (changed.length) out.push(`${EVENT_KINDS[old.type].label}: ${changed.join(', ')}`)
+  }
+  left.forEach((e) => out.push(`+ ${describeEvent(after, e, baseline)}`))
+  return out
+}
+
+function eventParts(scenario: Scenario, event: ScenarioEvent, baseline?: BaselineSummary) {
+  const kind = EVENT_KINDS[event.type]
+  const end = event.duration_days ? longDate(dayToDate(scenario, Math.min(scenario.period.days, event.start_day + event.duration_days) - 1)) : 'konec období'
+  return {
+    [kind.entityName.toLowerCase()]: entityLabel(event, baseline),
+    síla: `${event.params[kind.param]} ${kind.unit}`,
+    začátek: longDate(dayToDate(scenario, event.start_day)),
+    konec: end,
+    náběh: `${event.ramp_days} d`,
+    role: event.role === 'cause' ? 'příčina' : 'falešná stopa',
+  }
+}
+
+/** Události, které odkazují na dodavatele/region, který ve firmě (po změně velikosti) není. */
+export function brokenEvents(scenario: Scenario, baseline?: BaselineSummary) {
+  if (!baseline) return []
+  return scenario.events.filter((e) => {
+    const id = e.params[EVENT_KINDS[e.type].entity]
+    if (id == null) return false
+    return e.type === 'supplier_delay' ? !baseline.suppliers.some((x) => x.supplier_id === id) : !baseline.regions.some((x) => x.region_id === id)
+  })
 }

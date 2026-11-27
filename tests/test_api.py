@@ -219,3 +219,15 @@ def test_demo_endpoints(tmp_path, monkeypatch):
     opened = client.post("/api/demo").json()
     assert opened == {"run_id": info["run_id"], "ready": True} and seen == ["supplier_delay"]
     assert client.get("/api/demo").json()["ready"] is True
+
+
+def test_scenario_from_text_and_edit_without_llm(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "none")
+    r = client.post("/api/scenario/from-text", json={"text": "Síť 20 prodejen v 5 regionech. Od května konkurence v Brně zlevní o 15 %."})
+    assert r.status_code == 200, r.text
+    sc = r.json()
+    assert sc["company"]["n_stores"] == 20 and sc["events"][0]["type"] == "competitor_price_war"
+    r = client.post("/api/scenario/edit", json={"instruction": "Přidej reklamní kampaň v červnu.", "scenario": sc})
+    assert r.status_code == 200, r.text
+    assert [e["type"] for e in r.json()["events"]] == ["competitor_price_war", "marketing_campaign"]
+    assert client.post("/api/scenario/edit", json={"instruction": " ", "scenario": sc}).status_code == 422

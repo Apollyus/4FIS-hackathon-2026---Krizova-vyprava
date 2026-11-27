@@ -63,6 +63,14 @@ const tableRowsData = (name: string): Row[] => name==='marketing_campaigns' ? [{
 const checksResult = () => checks
 export const examples = () => delay<Scenario[]>(EXAMPLES)
 export const baseline = () => delay<BaselineSummary>({ regions:[1,2,3,4].map(i=>({region_id:`REG${i}`,name:`Region ${i}`})),categories:Array.from({length:8},(_,i)=>({category_id:`CAT${String(i+1).padStart(2,'0')}`,name:`Kategorie ${i+1}`,price_sensitivity:i<3?'high':'medium'})),suppliers:Array.from({length:8},(_,i)=>({supplier_id:`SUP${String(i+1).padStart(2,'0')}`,name:`Dodavatel ${i+1}`,category_ids:[`CAT${String(i%8+1).padStart(2,'0')}`]})),stores:Array.from({length:12},(_,i)=>({store_id:`ST${String(i+1).padStart(2,'0')}`,name:`Prodejna ${i+1}`,region_id:`REG${i%4+1}`})) })
+// bez backendu umí mock jen počet prodejen („30 prodejen“), zbytek nechá a řekne to
+export const editScenario = (instruction: string, scenario: Scenario) => {
+  const stores = /(\d+)\s*prodej/i.exec(instruction)
+  const next = structuredClone(scenario)
+  if (stores) next.company.n_stores = Math.min(60, Math.max(2, Number(stores[1])))
+  next.interpretation = { ...next.interpretation, status: stores ? 'partial' : 'unsupported', notes: ['Ukázková data: úprava větou umí jen počet prodejen.'], unsupported_parts: stores ? [] : [instruction] }
+  return delay<Scenario>(next)
+}
 export const interpret = (text: string) => delay<Scenario>(text.toLowerCase().includes('cenov') ? baseScenario('price_war','competitor_price_war') : text.toLowerCase().includes('nic se nestalo') ? baseScenario('no_event') : baseScenario('supplier_delay','supplier_delay'))
 const LAB_ID='supplier_delay-s42-delay2'
 const LAB_META=meta(LAB_ID,'supplier_delay_delay2',42)
