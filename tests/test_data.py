@@ -431,3 +431,14 @@ def test_parallel_checks_match_sequential(small_db):
     par, seq = run_checks(conn), run_checks(conn, parallel=False)
     conn.close()
     assert [(r.name, r.passed, r.detail) for r in par] == [(r.name, r.passed, r.detail) for r in seq]
+
+
+def test_supplier_names_match_supplied_categories(baseline):
+    """„Dodavatel nápojů“ v příběhu má odpovídat dodavateli, který se jako nápoje i jmenuje."""
+    from story2data.data.baseline import _TRADE
+    cat = dict(zip(baseline.categories["category_id"], baseline.categories["name"]))
+    for sid, name in zip(baseline.suppliers["supplier_id"], baseline.suppliers["name"]):
+        supplied = baseline.products.loc[baseline.products["supplier_id"] == sid, "category_id"].unique()
+        for c in supplied:
+            assert _TRADE[cat[c]].lower() in name.lower(), (sid, name, cat[c])
+    assert baseline.suppliers["name"].is_unique
