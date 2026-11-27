@@ -45,6 +45,8 @@ export interface BaselineSummary {
 
 export interface CheckResult { name: string; passed: boolean; detail: string }
 
+export interface CleanupResult { deleted: number; failed: string[]; freed_bytes: number }
+
 export interface RunResult {
   run_id: string
   checks: CheckResult[]

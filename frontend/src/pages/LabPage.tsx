@@ -169,7 +169,7 @@ export default function LabPage() {
 
       {mode === 'ab' && runId && others.length > 0 && (
         <div className="row">
-          <Select aria-label="Porovnat s během" placeholder="Nebo porovnat s už hotovým během" w={{ base: '100%', sm: 360 }} clearable searchable
+          <Select aria-label="Porovnat s během" placeholder="Nebo porovnat s už hotovým během" w={{ base: '100%', sm: 360 }} clearable
             value={comparing ? compareRunId : null} onChange={(id) => setCompareRunId(id ?? '')}
             data={others.map((r) => ({ value: r.run_id, label: `${scenarioLabel(r.scenario_id)}, ${runTime(r)}, kód ${r.run_id.split('-').pop()}` }))} />
           {comparing && <Button variant="default" onClick={() => setCompareRunId('')}>Zrušit porovnání</Button>}

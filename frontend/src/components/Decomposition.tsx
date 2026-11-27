@@ -66,7 +66,7 @@ export default function Decomposition({ runId, affected, names }: { runId: strin
               <div className="stack tight" key={metric.key}>
                 <div className="body-text"><b>{metric.title}</b> <span className="hint">{metric.explain}</span></div>
                 <ResponsiveContainer width="100%" height={170}>
-                  <LineChart data={data} syncId="decomposition" margin={{ top: 6, right: 12, left: 0, bottom: 0 }}>
+                  <LineChart data={data} margin={{ top: 6, right: 12, left: 0, bottom: 0 }}>
                     <CartesianGrid vertical={false} />
                     <XAxis dataKey="period" tickFormatter={dateLabel} minTickGap={24} />
                     <YAxis width={64} tickFormatter={metric.axis} domain={paddedDomain(rows.map((row) => row[metric.key]))} />

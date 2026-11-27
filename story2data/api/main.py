@@ -13,6 +13,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import shutil
 import sqlite3
 import tempfile
 import threading
@@ -21,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -83,6 +84,9 @@ def dataset(run_id: str) -> sqlite3.Connection:
         raise HTTPException(500, f"Dataset běhu {run_id} nelze otevřít") from exc
     except NotImplementedError as exc:
         raise unavailable(exc) from exc
+
+
+_export_lock = threading.Lock()          # export a mazání běhů se nesmí potkat
 
 
 class InterpretIn(BaseModel):
@@ -270,6 +274,37 @@ def ai_chart(run_id: str, body: ChartIn) -> dict:
         connection.close()
 
 
+def _may_delete(request: Request) -> bool:
+    """API nemá přihlášení: mazat smí jen tentýž počítač, jinde se to musí výslovně povolit."""
+    host = request.client.host if request.client else ""
+    return host in {"127.0.0.1", "::1"} or os.getenv("S2D_ALLOW_DELETE") == "1"
+
+
+@app.delete("/api/runs")
+def delete_runs(request: Request) -> dict:
+    """Úklid: smaže všechny hotové běhy ze seznamu. Slepé runy (runs/blind) a rozdělané běhy zůstanou."""
+    if not _may_delete(request):
+        raise HTTPException(403, "Mazání je na tomto serveru vypnuté. Správce ho povolí proměnnou S2D_ALLOW_DELETE=1.")
+    deleted, failed, freed = 0, [], 0
+    with _export_lock:                       # nemazat pod rukama běžícímu exportu
+        for meta_path in list(config.RUNS_DIR.glob("*/meta.json")):
+            directory = meta_path.parent
+            if directory.name.startswith(".") or directory.name == "blind":
+                continue
+            trash = directory.with_name(f".{directory.name}.trash")
+            try:
+                shutil.rmtree(trash, ignore_errors=True)
+                size = sum(f.stat().st_size for f in directory.rglob("*") if f.is_file())
+                # nejdřív přejmenovat: otevřený soubor (Windows) to zastaví dřív, než se cokoli smaže
+                directory.rename(trash)
+                shutil.rmtree(trash)
+                deleted += 1
+                freed += size
+            except OSError:
+                failed.append(directory.name)
+    return {"deleted": deleted, "failed": sorted(failed), "freed_bytes": freed}
+
+
 # ---------- data ----------
 @app.get("/api/schema")
 def schema() -> dict:
@@ -308,9 +343,6 @@ def table_rows(run_id: str, name: str, limit: int = Query(200, ge=1, le=1000), o
         raise HTTPException(500, f"Řádky tabulky nelze načíst: {exc}") from exc
     finally:
         connection.close()
-
-
-_export_lock = threading.Lock()
 
 
 @app.get("/api/runs/{run_id}/export.zip")

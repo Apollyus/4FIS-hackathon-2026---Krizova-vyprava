@@ -102,6 +102,9 @@ body {
 }
 .brand {
   display: flex;
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--radius-sm);
   align-items: center;
   gap: 10px;
   font-weight: 600;
