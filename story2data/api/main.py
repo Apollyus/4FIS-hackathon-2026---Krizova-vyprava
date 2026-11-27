@@ -442,18 +442,49 @@ def compare(run_id: str, other_id: str) -> dict:
         second.close()
 
 
+def _may_spend(request: Request) -> bool:
+    """Agent platí z API klíče serveru a API nemá přihlášení: jen tentýž počítač, jinde výslovně povolit."""
+    host = request.client.host if request.client else ""
+    return host in {"127.0.0.1", "::1"} or os.getenv("S2D_ALLOW_AGENT") == "1"
+
+
+@app.post("/api/runs/{run_id:path}/agent", status_code=202)
+def start_agent(run_id: str, request: Request) -> dict:
+    """Spustí AI agenta na pozadí. Průběh a výsledek vrací GET stejné adresy."""
+    from story2data import agent as runner
+
+    if not _may_spend(request):
+        raise HTTPException(403, "Spouštění agenta je na tomto serveru vypnuté. Správce ho povolí proměnnou S2D_ALLOW_AGENT=1.")
+    directory = run_dir(run_id)
+    try:
+        return runner.start(directory)
+    except runner.AgentBusy as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except runner.AgentError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
 @app.get("/api/runs/{run_id:path}/agent")          # :path – i slepé runy "blind/B1-…"
 def agent(run_id: str) -> dict:
+    from story2data import agent as runner
+
     directory = run_dir(run_id)
-    log_path, answer_path = directory / "agent_log.jsonl", directory / "agent_answer.json"
+    status = runner.read_status(directory)
+    unfinished = status["state"] in {"running", "error"} and (directory / runner.RUNNING_LOG).exists()
+    log_path = directory / (runner.RUNNING_LOG if unfinished else "agent_log.jsonl")
+    answer_path = directory / "agent_answer.json"
     log = []
     if log_path.exists():
         try:
-            log = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            lines = [line for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            if status["state"] == "running":
+                lines = [line for line in lines if line.endswith("}")]   # poslední řádek se může teprve zapisovat
+            log = [json.loads(line) for line in lines]
         except (json.JSONDecodeError, OSError) as exc:
             raise HTTPException(500, "Log agenta nelze načíst") from exc
-    answer = read_json(answer_path, "Odpověď agenta") if answer_path.exists() else None
-    result = {"log": log, "answer": answer, "score": None}
+    # během nového běhu se stará odpověď neukazuje
+    answer = read_json(answer_path, "Odpověď agenta") if answer_path.exists() and status["state"] != "running" else None
+    result = {"log": log, "answer": answer, "score": None, "status": status}
     if answer is not None:
         from story2data.evaluation.scoring import score
         try:

@@ -2,7 +2,7 @@
 // VITE_USE_MOCK=1 -> všechna volání jdou do src/mocks (práce bez backendu).
 import * as mocks from '../mocks/index.ts'
 import type {
-  BlindRun, ChartResult, CleanupResult, RoleInfo, SweepResult,
+  AgentStatus, BlindRun, ChartResult, CleanupResult, RoleInfo, SweepResult,
   AgentRun, BaselineSummary, CompareResult, CounterfactualRow, DecompRow, Findings,
   GroundTruth, GroupBy, Row, RunMeta, RunResult, Scenario, SchemaTable, StoryResult, TableInfo,
 } from './types.ts'
@@ -74,5 +74,8 @@ export const api = {
     USE_MOCK ? mocks.counterfactual(id) : http(`/runs/${encodeURIComponent(id)}/counterfactual?by=${by}`),
   compare: (a: string, b: string): Promise<CompareResult> =>
     USE_MOCK ? mocks.compare(a, b) : http(`/runs/${encodeURIComponent(a)}/compare/${encodeURIComponent(b)}`),
+  /** Spustí AI agenta na pozadí (POST /runs/{id}/agent); průběh čte `agent(id)`. */
+  startAgent: (id: string): Promise<AgentStatus> =>
+    USE_MOCK ? Promise.reject(new Error('S ukázkovými daty agenta spustit nejde.')) : post(`/runs/${encodeURIComponent(id)}/agent`, {}),
   agent: (id: string): Promise<AgentRun> => (USE_MOCK ? mocks.agent(id) : http(`/runs/${encodeURIComponent(id)}/agent`)),
 }
