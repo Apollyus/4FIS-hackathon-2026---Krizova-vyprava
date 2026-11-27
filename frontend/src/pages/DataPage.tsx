@@ -2,10 +2,11 @@
 import { Accordion, Button, Pagination, Table, Tabs } from '@mantine/core'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Background, Controls, Handle, Position, ReactFlow, type Edge, type Node, type NodeProps } from '@xyflow/react'
-import { Database, Download, Network, ShieldAlert, ShieldCheck, Table2 } from 'lucide-react'
+import { Database, Download, Network, ShieldAlert, ShieldCheck, Table2, Waypoints } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { api } from '../api/client.ts'
 import type { Row, SchemaTable, TableInfo } from '../api/types.ts'
+import DataMap from '../components/map/DataMap.tsx'
 import { Empty, ErrorNote, Loading, Note, PageHeader, Panel, Tag } from '../components/ui.tsx'
 import { decimal, integer } from '../format.ts'
 import { useRunState } from '../RunState.tsx'
@@ -192,6 +193,7 @@ export default function DataPage() {
         <Tabs.List mb="sm">
           <Tabs.Tab value="tables" leftSection={<Table2 size={14} />}>Tabulky</Tabs.Tab>
           <Tabs.Tab value="schema" leftSection={<Network size={14} />}>Schéma</Tabs.Tab>
+          <Tabs.Tab value="map" leftSection={<Waypoints size={14} />}>Mapa</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="tables">
           {tables.isError ? <ErrorNote title="Seznam tabulek se nepodařilo načíst" error={tables.error} onRetry={() => void tables.refetch()} />
@@ -225,6 +227,9 @@ export default function DataPage() {
           {schema.isError ? <ErrorNote title="Schéma se nepodařilo načíst" error={schema.error} onRetry={() => void schema.refetch()} />
             : !schema.data ? <Loading title="Načítám schéma" />
             : <Schema schema={schema.data} onOpen={open} />}
+        </Tabs.Panel>
+        <Tabs.Panel value="map">
+          <DataMap runId={runId} onOpenTable={open} />
         </Tabs.Panel>
       </Tabs>
     </>

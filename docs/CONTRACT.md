@@ -126,6 +126,7 @@ from story2data.evaluation.scoring import score             # SHOULD
 | GET | `/runs/{id}/compare/{other}` | `CompareResult` | `compare_runs` |
 | DELETE | `/runs` | `{deleted, failed, freed_bytes}` | úklid všech běhů (slepé zůstanou); jen z localhostu, jinak `S2D_ALLOW_DELETE=1` |
 | POST | `/runs/{id}/agent` | `AgentStatus` (202) | `agent.start` – AI agent naslepo na pozadí; jen z localhostu, jinak `S2D_ALLOW_AGENT=1`; průběh v `GET /runs/{id}/agent` (`status`) |
+| GET | `/runs/{id}/graph` | `DataGraph` | `data.graph.build_graph` – uzly a vazby s tržbami pro záložku Mapa |
 | GET | `/runs/{id}/export.zip` | ZIP se všemi tabulkami jako CSV | `data.store.export_csv` |
 | GET | `/runs/{id}/agent` | `AgentRun` | agent_log.jsonl, agent_answer.json, `score` (SHOULD) |
 | GET | `/blind` | `BlindRun[]` | slepé runy z `runs/blind/*/meta.json`, `run_id` = `blind/<id>`, `has_answer` (SHOULD) |

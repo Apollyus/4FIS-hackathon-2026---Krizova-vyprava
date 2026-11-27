@@ -400,6 +400,20 @@ def export_zip(run_id: str) -> FileResponse:
     return FileResponse(target, media_type="application/zip", filename=f"{run_id}-csv.zip")
 
 
+@app.get("/api/runs/{run_id}/graph")
+def data_graph(run_id: str) -> dict:
+    """Uzly a vazby pro záložku Mapa (regiony, prodejny, kategorie, produkty, dodavatelé s tržbami)."""
+    from story2data.data.graph import build_graph
+
+    connection = dataset(run_id)
+    try:
+        return build_graph(connection)
+    except sqlite3.Error as exc:
+        raise HTTPException(500, f"Mapu dat nelze sestavit: {exc}") from exc
+    finally:
+        connection.close()
+
+
 # ---------- analytika ----------
 @app.get("/api/runs/{run_id}/decompose")
 def decompose(run_id: str, by: str = "total", freq: str = "W") -> list[dict]:

@@ -87,6 +87,8 @@ function Shell() {
             <Select aria-label="Vybraný běh (dataset)" placeholder={runs.isLoading ? 'Načítám případy…' : options.length ? 'Vyberte případ' : 'Zatím žádný případ'}
               value={runId || null} onChange={selectRun} data={options} w={{ base: 190, sm: 300 }} allowDeselect={false}
               leftSection={<Database size={14} />}
+              // běžný posuvník prohlížeče: je vidět hned a nic neuřezává
+              withScrollArea={false} classNames={{ dropdown: 'run-dropdown' }}
               renderOption={({ option }) => {
                 const run = runs.data?.find((item) => item.run_id === option.value)
                 return (

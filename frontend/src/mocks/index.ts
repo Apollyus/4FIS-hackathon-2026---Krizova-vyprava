@@ -1,6 +1,6 @@
 // Deterministické demo odpovědi odpovídající REST typům. Vlastník: David.
 import type {
-  AgentRun, BaselineSummary, BlindRun, DemoInfo, ChartResult, RoleInfo, SweepResult, CompareResult, CounterfactualRow, DecompRow, Findings,
+  AgentRun, BaselineSummary, BlindRun, ChartResult, DataGraph, DemoInfo, RoleInfo, SweepResult, CompareResult, CounterfactualRow, DecompRow, Findings,
   GroundTruth, Row, RunMeta, RunResult, Scenario, SchemaTable, TableInfo,
 } from '../api/types.ts'
 
@@ -110,5 +110,29 @@ export const sweep = (body: { event_id: string; field: string; values: number[];
       metrics: { revenue: 186_000_000 * (1 + p50 / 100), visitors: 1_730_000, conversion: 0.64 + p50 / 400, avg_basket: 169, stockout_days: 1000 + v * 1000, complaints: 4500 + v * 260 } }
   }),
 })
+
+// ---------- mapa dat (mock) ----------
+export const graph = () => {
+  const nodes: DataGraph['nodes'] = []
+  const links: DataGraph['links'] = []
+  const add = (id: string, type: DataGraph['nodes'][number]['type'], name: string, revenue: number, category: string | null = null) => nodes.push({ id, type, name, category, revenue })
+  const link = (source: string, target: string, type: DataGraph['links'][number]['type'], revenue: number) => links.push({ source, target, type, revenue })
+  const num = (i: number) => String(i + 1).padStart(2, '0')
+  for (let i = 0; i < 4; i++) add(`REG${i + 1}`, 'region', `Region ${i + 1}`, 3_000_000)
+  for (let i = 0; i < 8; i++) add(`CAT${num(i)}`, 'category', `Kategorie ${i + 1}`, 1_500_000, `CAT${num(i)}`)
+  for (let i = 0; i < 8; i++) add(`SUP${num(i)}`, 'supplier', `Dodavatel ${i + 1}`, 1_500_000)
+  for (let i = 0; i < 12; i++) {
+    add(`ST${num(i)}`, 'store', `Prodejna ${i + 1}`, 1_000_000)
+    link(`ST${num(i)}`, `REG${(i % 4) + 1}`, 'store_region', 1_000_000)
+    for (let c = 0; c < 8; c++) link(`ST${num(i)}`, `CAT${num(c)}`, 'store_category', 125_000)
+  }
+  for (let i = 0; i < 48; i++) {
+    const category = `CAT${num(i % 8)}`
+    add(`P${num(i)}`, 'product', `Produkt ${i + 1}`, 100_000 + (i % 7) * 30_000, category)
+    link(`P${num(i)}`, category, 'product_category', 250_000)
+    link(`P${num(i)}`, `SUP${num((i + Math.floor(i / 8)) % 8)}`, 'product_supplier', 250_000)
+  }
+  return delay<DataGraph>({ nodes, links })
+}
 
 export const demo = () => delay<DemoInfo>({ run_id: SUPPLIER_ID, ready: true })

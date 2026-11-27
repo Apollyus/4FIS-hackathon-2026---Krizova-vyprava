@@ -45,6 +45,21 @@ export interface BaselineSummary {
 
 export interface CheckResult { name: string; passed: boolean; detail: string }
 
+export interface GraphNode {
+  id: string
+  type: 'region' | 'store' | 'category' | 'supplier' | 'product'
+  name: string
+  category: string | null       // jen u kategorie a produktu (určuje barvu)
+  revenue: number
+}
+export interface GraphLink {
+  source: string
+  target: string
+  type: 'store_region' | 'product_category' | 'product_supplier' | 'store_category'
+  revenue: number
+}
+export interface DataGraph { nodes: GraphNode[]; links: GraphLink[] }
+
 export interface CleanupResult { deleted: number; failed: string[]; freed_bytes: number }
 
 export interface RunResult {
