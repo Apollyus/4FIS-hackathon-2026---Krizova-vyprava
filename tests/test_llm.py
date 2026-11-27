@@ -149,6 +149,14 @@ def test_interpret_without_llm_does_not_crash(monkeypatch, baseline, base):
     assert sc.events and sc.interpretation.status == "partial"
 
 
+def test_invalid_json_is_unavailable():
+    with pytest.raises(LLMUnavailable):
+        client._parse("{nedokončené")
+    with pytest.raises(LLMUnavailable):
+        client._parse("[1, 2]")
+    assert client._parse('{"events": []}') == {"events": []}
+
+
 def test_openai_requires_model(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "openai")
     monkeypatch.setenv("LLM_MODEL", "")
