@@ -13,6 +13,7 @@ import { Empty, ErrorNote, Loading, Note, PageHeader, Panel } from '../component
 import { EVENT_KINDS } from '../events.ts'
 import { dateLabel, decimal, fullWeeks, integer, money, pct, signedPct, thousands } from '../format.ts'
 import { runTime, scenarioLabel, useNames } from '../names.ts'
+import { scenarioDiff } from '../scenarioDiff.ts'
 import { useRunState } from '../RunState.tsx'
 
 const metricValue = (name: string, v: number) =>
@@ -106,8 +107,16 @@ function Worlds({ title, color, rows, domain }: { title: string; color: string; 
 const MAX_COMPARED = SERIES_COLORS.length - 1
 const letter = (i: number) => String.fromCharCode(65 + i)   // 0 -> A, 1 -> B…
 
-function Comparison({ a, others, labelOf }: { a: string; others: string[]; labelOf: (id: string) => string }) {
+function Comparison({ a, others, labelOf, name }: { a: string; others: string[]; labelOf: (id: string) => string; name: (id: string) => string }) {
   const compares = useQueries({ queries: others.map((b) => ({ queryKey: ['compare', a, b], queryFn: () => api.compare(a, b) })) })
+  // scénáře kvůli popisu „čím se běh liší od A“ (stejný klíč jako hlavní stránka -> z cache)
+  const details = useQueries({ queries: [a, ...others].map((id) => ({ queryKey: ['run', id], queryFn: () => api.run(id) })) })
+  const diffOf = (i: number) => {
+    const sa = details[0].data?.scenario, sb = details[i].data?.scenario
+    if (!sa || !sb) return null
+    const changes = scenarioDiff(sa, sb, name)
+    return changes.length ? changes.join(' · ') : 'stejné parametry jako A'
+  }
   const cfs = useQueries({ queries: [a, ...others].map((id) => ({ queryKey: ['counterfactual', id], queryFn: () => api.counterfactual(id) })) })
   const failed = compares.find((q) => q.isError)
   if (failed) return <ErrorNote title="Porovnání se nepodařilo načíst" error={failed.error} onRetry={() => compares.forEach((q) => void q.refetch())} />
@@ -133,7 +142,13 @@ function Comparison({ a, others, labelOf }: { a: string; others: string[]; label
       <Panel icon={Scale} title={`Výsledek: A proti ${others.map((_, i) => letter(i + 1)).join(', ')}`}
         subtitle="A je původní běh. U ostatních je v závorce změna proti A.">
         <div className="stack tight">
-          {runs.map((r) => <span key={r.id} className="hint"><i className="dot" style={{ background: r.color }} aria-hidden /> <b>{r.name}</b>: {r.label}</span>)}
+          {runs.map((r, i) => (
+            <div key={r.id} className="body-text">
+              <i className="dot" style={{ background: r.color }} aria-hidden /> <b>{r.name}</b>{' '}
+              {i === 0 ? <span>výchozí běh</span> : <span>{diffOf(i) ?? 'načítám změny…'}</span>}
+              <span className="hint"> · {r.label}</span>
+            </div>
+          ))}
         </div>
         <Table.ScrollContainer minWidth={360 + 140 * others.length}>
           <Table className="data-table" highlightOnHover>
@@ -214,7 +229,7 @@ export default function LabPage() {
           <span className="hint">Až {MAX_COMPARED} běhů najednou.</span>
         </div>
       )}
-      {mode === 'ab' && comparing && <Comparison a={runId} others={compared} labelOf={runLabel} />}
+      {mode === 'ab' && comparing && <Comparison a={runId} others={compared} labelOf={runLabel} name={names.name} />}
     </>
   )
 }
