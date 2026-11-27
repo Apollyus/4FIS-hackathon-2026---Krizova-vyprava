@@ -54,6 +54,13 @@ export const api = {
   tables: (id: string): Promise<TableInfo[]> => (USE_MOCK ? mocks.tables() : http(`/runs/${encodeURIComponent(id)}/tables`)),
   tableRows: (id: string, name: string, limit = 200, offset = 0): Promise<Row[]> =>
     USE_MOCK ? mocks.tableRows(id, name, limit, offset) : http(`/runs/${encodeURIComponent(id)}/tables/${encodeURIComponent(name)}?limit=${limit}&offset=${offset}`),
+  /** Všechny tabulky jako CSV v ZIPu (GET /runs/{id}/export.zip). */
+  exportAll: async (id: string): Promise<Blob> => {
+    if (USE_MOCK) throw new Error('S ukázkovými daty export všech tabulek není k dispozici.')
+    const res = await fetch(`/api/runs/${encodeURIComponent(id)}/export.zip`)
+    if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
+    return res.blob()
+  },
   decompose: (id: string, by: GroupBy = 'total', freq: 'D' | 'W' = 'W'): Promise<DecompRow[]> =>
     USE_MOCK ? mocks.decompose(id, by) : http(`/runs/${encodeURIComponent(id)}/decompose?by=${by}&freq=${freq}`),
   investigate: (id: string): Promise<Findings> => (USE_MOCK ? mocks.investigate(id) : http(`/runs/${encodeURIComponent(id)}/investigate`)),

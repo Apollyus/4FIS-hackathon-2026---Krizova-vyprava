@@ -1,67 +1,129 @@
 // Agent – MCP detektiv naslepo: log volání, závěr, skóre (SHOULD).  Vlastník: David.  Zadání: docs/tasks/03_david_ui.md
 // Slepé runy B1..B4 (scripts/make_blind_set.py -> runs/blind/) z GET /api/blind; ID mají tvar "blind/B1-…".
-import { Accordion, Alert, Badge, Button, Card, Group, Loader, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core'
+import { Accordion, Button, CopyButton } from '@mantine/core'
 import { useQuery } from '@tanstack/react-query'
+import { Bot, Check, Copy, Eye, FileSearch, Gauge, ScrollText } from 'lucide-react'
 import { useState } from 'react'
 import { api } from '../api/client.ts'
+import { Empty, ErrorNote, Loading, Note, PageHeader, Panel, Tag } from '../components/ui.tsx'
+import { causeLabel, longDate, pct } from '../format.ts'
 
-const CAUSE_LABEL: Record<string, string> = {
-  supplier_delay: 'Zpoždění dodavatele', competitor_price_war: 'Cenová válka konkurence',
-  marketing_campaign: 'Marketingová kampaň', none: 'Nic mimořádného', other: 'Jiná příčina',
+const SCORE_PART: Record<string, { label: string; max: number }> = {
+  cause_type: { label: 'Druh příčiny', max: 30 }, entity: { label: 'Kdo nebo kde', max: 20 }, timing: { label: 'Načasování', max: 15 },
+  scope: { label: 'Rozsah dopadu', max: 20 }, evidence: { label: 'Důkazy', max: 15 },
+}
+
+type Answer = {
+  primary_cause?: { type?: string; entity?: string | null }
+  start_date?: string | null
+  affected?: Record<string, string[] | undefined>
+  impact_estimate_pct?: number | null
+  evidence?: { claim?: string; sql?: string }[]
+  alternatives_rejected?: { hypothesis?: string; reason?: string }[]
+  confidence?: number
+}
+
+const COMMAND = 'python scripts/make_blind_set.py'
+
+function AgentAnswer({ answer }: { answer: Answer }) {
+  const affected = Object.values(answer.affected ?? {}).flatMap((list) => list ?? [])
+  const facts = [
+    ['Příčina', `${causeLabel(answer.primary_cause?.type ?? 'none')}${answer.primary_cause?.entity ? ` (${answer.primary_cause.entity})` : ''}`],
+    ['Začátek', answer.start_date ? longDate(answer.start_date) : 'neuveden'],
+    ['Zasaženo', affected.length ? affected.join(', ') : 'neuvedeno'],
+    ['Odhad dopadu', answer.impact_estimate_pct != null ? `${pct(answer.impact_estimate_pct)} %` : 'neuveden'],
+    ['Jistota agenta', answer.confidence != null ? `${pct(answer.confidence * 100)} %` : 'neuvedena'],
+  ]
+  return (
+    <>
+      <dl className="facts" style={{ margin: 0 }}>{facts.map(([label, value]) => <div className="fact" key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+      {!!answer.evidence?.length && <div className="stack"><h3 className="section-title">Důkazy</h3>{answer.evidence.map((item, i) => (
+        <div className="stack tight" key={i}><p className="body-text">{item.claim}</p>{item.sql && <pre className="code-block">{item.sql}</pre>}</div>
+      ))}</div>}
+      {!!answer.alternatives_rejected?.length && <div className="stack tight"><h3 className="section-title">Co agent vyloučil</h3>{answer.alternatives_rejected.map((item, i) => (
+        <p className="body-text" key={i}><b>{causeLabel(item.hypothesis ?? '')}:</b> {item.reason}</p>
+      ))}</div>}
+    </>
+  )
+}
+
+function Detail({ runId }: { runId: string }) {
+  const [revealed, setRevealed] = useState(false)
+  const agent = useQuery({ queryKey: ['agent', runId], queryFn: () => api.agent(runId) })
+  const truth = useQuery({ queryKey: ['agentTruth', runId], queryFn: () => api.truth(runId), enabled: revealed })
+  if (agent.isError) return <ErrorNote title="Výsledek agenta není dostupný" error={agent.error} onRetry={() => void agent.refetch()} />
+  if (!agent.data) return <Loading title="Načítám výsledek agenta" />
+  const { answer, score, log } = agent.data
+  const causes = (truth.data?.events ?? []).filter((e) => e.role === 'cause')
+  return (
+    <>
+      {!answer ? <Empty icon={FileSearch} title="Agent tenhle scénář ještě neřešil">Připojte agenta přes MCP server nad tímto datasetem. Jeho odpověď se pak zobrazí tady.</Empty>
+        : <Panel icon={FileSearch} title="Závěr agenta"><AgentAnswer answer={answer as Answer} /></Panel>}
+      {score && (
+        <Panel icon={Gauge} title={`Skóre ${score.total} ze 100`} subtitle="Hodnocení proti skryté pravdě.">
+          <div className="stack tight">{Object.entries(score.breakdown).map(([name, value]) => {
+            const part = SCORE_PART[name]
+            return (
+              <div className="row" key={name}>
+                <span className="body-text" style={{ width: 150 }}>{part?.label ?? name}</span>
+                {part && <span className="meter" aria-hidden><span style={{ width: `${(value / part.max) * 100}%` }} /></span>}
+                <span className="hint">{pct(value)}{part ? ` z ${part.max}` : ''}</span>
+              </div>
+            )
+          })}</div>
+          {score.notes.map((note) => <p className="hint" key={note}>{note}</p>)}
+        </Panel>
+      )}
+      {log.length > 0 && (
+        <Panel icon={ScrollText} title="Jak agent postupoval">
+          <Accordion chevronPosition="left"><Accordion.Item value="log">
+            <Accordion.Control><span className="body-text">Zobrazit volání nástrojů ({log.length})</span></Accordion.Control>
+            <Accordion.Panel><div className="stack">{log.map((item, i) => (
+              <div className="stack tight" key={`${item.ts}-${i}`}><span className="hint">{i + 1}. {item.tool}</span><pre className="code-block">{typeof item.args.sql === 'string' ? item.args.sql : JSON.stringify(item.args, null, 2)}</pre><span className="hint">{item.result_preview}</span></div>
+            ))}</div></Accordion.Panel>
+          </Accordion.Item></Accordion>
+        </Panel>
+      )}
+      {!revealed ? <div><Button variant="default" leftSection={<Eye size={14} />} onClick={() => setRevealed(true)}>Odkrýt správnou odpověď</Button></div>
+        : truth.isError ? <ErrorNote title="Pravdu se nepodařilo načíst" error={truth.error} onRetry={() => void truth.refetch()} />
+        : !truth.data ? <Loading title="Odkrývám pravdu" />
+        : (
+          <Note tone="blue" title="Skrytá pravda">
+            {causes.length === 0 && 'Nic mimořádného se nestalo.'}
+            {causes.map((event) => {
+              const params = (event.params ?? {}) as Record<string, unknown>
+              const entity = String(event.entity ?? params.supplier_id ?? params.region_id ?? '')
+              return <div key={String(event.event_id)}>{causeLabel(String(event.type))}{entity ? ` (${entity})` : ''}, od {event.start_date ? longDate(String(event.start_date)) : 'neuvedeno'}</div>
+            })}
+          </Note>
+        )}
+    </>
+  )
 }
 
 export default function AgentPage() {
-  const blindRuns = useQuery({ queryKey: ['blind'], queryFn: api.blind })
+  const blind = useQuery({ queryKey: ['blind'], queryFn: api.blind })
   const [picked, setPicked] = useState('')
-  const [revealed, setRevealed] = useState(false)
-  const selected = picked || blindRuns.data?.[0]?.run_id || ''
-  const agent = useQuery({ queryKey: ['agent', selected], queryFn: () => api.agent(selected), enabled: !!selected })
-  const truth = useQuery({ queryKey: ['agentTruth', selected], queryFn: () => api.truth(selected), enabled: revealed && !!selected })
-
-  if (blindRuns.isError) return <Alert color="red" title="Slepé scénáře se nepodařilo načíst">{blindRuns.error.message}</Alert>
-  if (!blindRuns.data) return <Stack><Title order={2}>Agent</Title><Loader aria-label="Načítám slepé scénáře" /></Stack>
-  if (blindRuns.data.length === 0) return (
-    <Stack><Title order={2}>Agent</Title>
-      <Alert color="yellow" title="Slepé scénáře zatím neexistují">Vygenerujte je příkazem <code>python scripts/make_blind_set.py</code> a nechte nad nimi běžet agenta přes MCP.</Alert>
-    </Stack>
-  )
-  const pick = (id: string) => { setPicked(id); setRevealed(false) }
-  const cause = (truth.data?.events.find(e => e.role === 'cause')?.type as string | undefined) ?? 'none'
+  const selected = picked || blind.data?.[0]?.run_id || ''
   return (
-    <Stack>
-      <Title order={2}>Agent</Title>
-      <Text>AI agent dostal přes MCP {blindRuns.data.length} datasety naslepo (včetně „nic se nestalo“) a hledal příčinu. Pravdu nevidí.</Text>
-      <Table.ScrollContainer minWidth={500}><Table striped highlightOnHover>
-        <Table.Thead><Table.Tr><Table.Th>Scénář</Table.Th><Table.Th>Stav agenta</Table.Th><Table.Th /></Table.Tr></Table.Thead>
-        <Table.Tbody>{blindRuns.data.map(run => (
-          <Table.Tr key={run.run_id} onClick={() => pick(run.run_id)} style={{ cursor: 'pointer', fontWeight: run.run_id === selected ? 700 : 400 }}>
-            <Table.Td>Scénář {run.scenario_id}</Table.Td>
-            <Table.Td>{run.has_answer ? <Badge color="blue">Odpověď k dispozici</Badge> : <Badge color="gray">Agent zatím neběžel</Badge>}</Table.Td>
-            <Table.Td>{run.run_id === selected ? 'Zobrazeno' : 'Zobrazit'}</Table.Td>
-          </Table.Tr>
-        ))}</Table.Tbody>
-      </Table></Table.ScrollContainer>
-      {agent.isError ? <Alert color="red">Výsledek agenta není dostupný: {agent.error.message}</Alert> : !agent.data ? <Loader /> : <>
-        <Card withBorder><Stack>
-          <Group justify="space-between"><Title order={3}>Odpověď agenta</Title>{agent.data.score && <Badge size="lg" color="blue">Skóre {agent.data.score.total}/100</Badge>}</Group>
-          {agent.data.answer
-            ? <Text component="pre" style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit' }}>{JSON.stringify(agent.data.answer, null, 2)}</Text>
-            : <Text c="dimmed">Agent nad tímto scénářem zatím neběžel.</Text>}
-        </Stack></Card>
-        {agent.data.score && <SimpleGrid cols={{ base: 2, md: 5 }}>{Object.entries(agent.data.score.breakdown).map(([name, value]) => <Card withBorder key={name}><Text size="sm">{name}</Text><Text fw={700}>{value}</Text></Card>)}</SimpleGrid>}
-        {agent.data.score && <Card withBorder><Title order={4}>Hodnocení</Title>{agent.data.score.notes.map(note => <Text key={note} size="sm">• {note}</Text>)}</Card>}
-        <Accordion variant="separated"><Accordion.Item value="log"><Accordion.Control>Log SQL nástrojů ({agent.data.log.length})</Accordion.Control><Accordion.Panel><Stack>
-          {agent.data.log.length === 0 && <Text c="dimmed">Žádná volání.</Text>}
-          {agent.data.log.map((item, index) => <Card withBorder key={`${item.ts}-${index}`}><Text size="xs" c="dimmed">{item.ts} · {item.tool}</Text><Text component="pre" style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(item.args, null, 2)}</Text><Text>{item.result_preview}</Text></Card>)}
-        </Stack></Accordion.Panel></Accordion.Item></Accordion>
-        {!revealed ? <Button variant="light" onClick={() => setRevealed(true)}>Odkrýt správnou odpověď</Button>
-          : truth.isError ? <Alert color="red">Pravdu se nepodařilo načíst: {truth.error.message}</Alert>
-          : !truth.data ? <Loader />
-          : <Alert color="orange" title="Skrytá pravda">
-              Příčina: <b>{CAUSE_LABEL[cause] ?? cause}</b>
-              {truth.data.events.filter(e => e.role === 'cause').map(e => <Text key={String(e.event_id)} size="sm">{String(e.event_id)}: {CAUSE_LABEL[String(e.type)] ?? String(e.type)} · {JSON.stringify(e.params)} · od {String(e.start_date ?? '—')}</Text>)}
-            </Alert>}
-      </>}
-    </Stack>
+    <>
+      <PageHeader icon={Bot} title="Agent" subtitle="AI agent dostane datasety naslepo, bez skryté pravdy, a hledá příčinu. Jeden ze scénářů může být i „nic se nestalo“." />
+      {blind.isError ? <ErrorNote title="Slepé scénáře se nepodařilo načíst" error={blind.error} onRetry={() => void blind.refetch()} />
+        : !blind.data ? <Loading title="Načítám slepé scénáře" />
+        : blind.data.length === 0 ? (
+          <Empty icon={Bot} title="Slepé scénáře zatím neexistují"
+            action={<CopyButton value={COMMAND}>{({ copied, copy }) => <Button variant="default" leftSection={copied ? <Check size={14} /> : <Copy size={14} />} onClick={copy}>{copied ? 'Zkopírováno' : COMMAND}</Button>}</CopyButton>}>
+            Spusťte v kořeni projektu tento příkaz a potom nad nimi nechte pracovat agenta přes MCP.
+          </Empty>
+        ) : <>
+          <div className="tiles">{blind.data.map((run) => (
+            <button type="button" className="tile" key={run.run_id} aria-pressed={run.run_id === selected} onClick={() => setPicked(run.run_id)}>
+              <b>Scénář {run.scenario_id}</b>
+              <span><Tag tone={run.has_answer ? 'green' : 'neutral'}>{run.has_answer ? 'agent odpověděl' : 'čeká na agenta'}</Tag></span>
+            </button>
+          ))}</div>
+          <Detail key={selected} runId={selected} />
+        </>}
+    </>
   )
 }

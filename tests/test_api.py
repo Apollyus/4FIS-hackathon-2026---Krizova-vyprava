@@ -27,6 +27,37 @@ def test_runs_delegates_to_pipeline(monkeypatch):
     assert response.json() == [{"run_id": "demo-s42-test"}]
 
 
+def test_export_zip_contains_all_tables(tmp_path, monkeypatch):
+    import io
+    import sqlite3
+    import zipfile
+
+    from story2data.schema import TABLES
+
+    run = tmp_path / "demo-s1-abc"
+    run.mkdir()
+    (run / "meta.json").write_text("{}", encoding="utf-8")
+    with sqlite3.connect(run / "dataset.sqlite") as connection:
+        for name in TABLES:
+            connection.execute(f'CREATE TABLE "{name}" (id TEXT)')
+        connection.execute("INSERT INTO regions VALUES ('Západní Čechy')")
+    connection.close()
+    monkeypatch.setattr("story2data.config.RUNS_DIR", tmp_path)
+
+    response = client.get("/api/runs/demo-s1-abc/export.zip")
+    assert response.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert sorted(archive.namelist()) == sorted(f"{name}.csv" for name in TABLES)
+        assert "Západní Čechy" in archive.read("regions.csv").decode("utf-8")
+    # v běhu nezůstanou rozbalené CSV ani dočasné soubory
+    assert sorted(path.name for path in run.iterdir()) == ["dataset.sqlite", "dataset_csv.zip", "meta.json"]
+
+
+def test_export_zip_of_unknown_run_is_404(tmp_path, monkeypatch):
+    monkeypatch.setattr("story2data.config.RUNS_DIR", tmp_path)
+    assert client.get("/api/runs/neexistuje/export.zip").status_code == 404
+
+
 def test_unknown_table_is_rejected_before_sql():
     response = client.get("/api/runs/demo/tables/inventory_daily%3B%20DROP%20TABLE%20stores")
     assert response.status_code == 404
