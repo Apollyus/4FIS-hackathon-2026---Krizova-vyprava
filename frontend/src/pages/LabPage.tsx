@@ -190,6 +190,8 @@ function Comparison({ a, others, labelOf, name }: { a: string; others: string[];
   )
 }
 
+let lastMode: 'ab' | 'curve' = 'ab'
+
 export default function LabPage() {
   const { runId, compareRunIds, setCompareRunIds } = useRunState()
   const run = useQuery({ queryKey: ['run', runId], queryFn: () => api.run(runId), enabled: !!runId })
@@ -201,7 +203,9 @@ export default function LabPage() {
     const meta = (runs.data ?? []).find((r) => r.run_id === id)
     return meta ? `${scenarioLabel(meta.scenario_id)}, ${runTime(meta)}, kód ${id.split('-').pop()}` : id
   }
-  const [mode, setMode] = useState<'ab' | 'curve'>('ab')
+  // režim přežije odchod ze stránky (po návratu na běžící křivku nemusíte znovu přepínat)
+  const [mode, setModeState] = useState<'ab' | 'curve'>(() => lastMode)
+  const setMode = (next: 'ab' | 'curve') => { lastMode = next; setModeState(next) }
   const names = useNames(runId)
 
   return (
