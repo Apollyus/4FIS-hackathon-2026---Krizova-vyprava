@@ -1,0 +1,15 @@
+{
+  "scenario_id": "price_war",
+  "seed": 42,
+  "period": {"start": "2026-01-01", "days": 180},
+  "scale": "demo",
+  "difficulty": "medium",
+  "company": {"name": "Krámek s.r.o.", "n_regions": 4, "n_stores": 12, "n_suppliers": 8, "n_categories": 8, "n_products": 120, "n_customers": 6000},
+  "events": [
+    {"event_id": "E1", "type": "competitor_price_war", "role": "cause", "start_day": 70, "ramp_days": 7, "duration_days": 70,
+     "params": {"region_id": "REG2", "price_cut_pct": 15}},
+    {"event_id": "E2", "type": "marketing_campaign", "role": "decoy", "start_day": 60, "ramp_days": 0, "duration_days": 14,
+     "params": {"region_id": "REG2", "traffic_uplift_pct": 8}}
+  ],
+  "interpretation": {"status": "supported", "source_text": "V regionu REG2 začne v polovině března konkurence zlevňovat o 15 % a vydrží to asi 10 týdnů.", "notes": [], "unsupported_parts": []}
+}

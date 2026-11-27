@@ -1,0 +1,17 @@
+{
+  "scenario_id": "combo",
+  "seed": 7,
+  "period": {"start": "2026-01-01", "days": 180},
+  "scale": "demo",
+  "difficulty": "hard",
+  "company": {"name": "Krámek s.r.o.", "n_regions": 4, "n_stores": 12, "n_suppliers": 8, "n_categories": 8, "n_products": 120, "n_customers": 6000},
+  "events": [
+    {"event_id": "E1", "type": "supplier_delay", "role": "cause", "start_day": 45, "ramp_days": 14, "duration_days": 80,
+     "params": {"supplier_id": "SUP05", "max_delay_days": 5}},
+    {"event_id": "E2", "type": "competitor_price_war", "role": "cause", "start_day": 90, "ramp_days": 10, "duration_days": 60,
+     "params": {"region_id": "REG1", "price_cut_pct": 12}},
+    {"event_id": "E3", "type": "marketing_campaign", "role": "decoy", "start_day": 40, "ramp_days": 0, "duration_days": 21,
+     "params": {"region_id": "REG3", "traffic_uplift_pct": 10}}
+  ],
+  "interpretation": {"status": "supported", "source_text": "Kombinace: dodavatel SUP05 zpožďuje od poloviny února, od dubna k tomu cenová válka v REG1.", "notes": [], "unsupported_parts": []}
+}

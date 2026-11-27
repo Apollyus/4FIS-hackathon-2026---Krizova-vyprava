@@ -1,0 +1,121 @@
+# CONTRACT – rozhraní mezi moduly
+
+> Tohle je jediný zdroj pravdy o tom, jak do sebe části zapadají. **Kód kontraktu je hotový** (`story2data/scenario.py`, `types.py`, `schema.py`, `rng.py`, `engine/base.py`, `contracts/examples/`). Měnit jen po dohodě: napiš do týmového chatu, co a proč, počkej na OK dotčených lidí, uprav kód i tento soubor v jednom commitu `contract: …`.
+
+## 1. Tok dat
+
+```
+text příběhu ──(Michal: llm.interpreter.interpret)──▶ Scenario (JSON)
+                                                         │
+Scenario ──(Michal: data.baseline.build_baseline)──▶ Baseline (kmenová data + skryté parametry)
+                                                         │
+Scenario + Baseline ──(Michael: engine.simulate)──▶ SimResult            (skutečný běh)
+Scenario.counterfactual() + Baseline ──(simulate)──▶ SimResult_cf        (stejný seed, bez "cause" eventů)
+                                                         │
+Baseline + SimResult ──(Michal: data.build.build_dataset)──▶ Dataset ──▶ runs/<id>/dataset.sqlite
+Scenario + SimResult + SimResult_cf ──(Vojta: evaluation.ground_truth)──▶ runs/<id>/_truth/
+dataset.sqlite ──(Michal: data.validate.run_checks)──▶ checks.json
+dataset.sqlite ──(Vojta: analytics.*)──▶ rozklad tržeb, body zlomu, hypotézy   ◀── NIKDY nečte _truth/
+                                    ──(Vojta: mcp_server)──▶ AI agent       ◀── NIKDY nevidí _truth/
+celé orchestruje Vojta: pipeline.run(scenario) -> RunResult;  UI (David) volá jen pipeline + analytics
+```
+
+## 2. Scénář (`story2data/scenario.py`)
+
+- Vzory: `contracts/examples/*.json` (supplier_delay, price_war, no_event, combo).
+- Události mají `start_day` jako **offset od `period.start`**, `ramp_days` (lineární náběh), `duration_days` (None = do konce), `role`: `cause` | `decoy`.
+- `Event.intensity(day)` → 0..1. Engine ji násobí parametry mechaniky.
+- Podporované typy (katalog, nic jiného interpreter nesmí vyrobit):
+
+| type | params | co mění (drivery) | MUST/SHOULD |
+|---|---|---|---|
+| `supplier_delay` | `supplier_id`, `max_delay_days` | `lead_time_extra[supplier]` | MUST |
+| `competitor_price_war` | `region_id`, `price_cut_pct` | `competitor_index`, `traffic_mult` a `propensity_mult` v regionu (hlavně cenově citlivé kategorie) | MUST |
+| `marketing_campaign` | `traffic_uplift_pct`, volitelně `region_id` | `traffic_mult` | MUST (jednoduchá, typicky decoy) |
+
+- `Scenario.counterfactual()` = stejný scénář bez `cause` eventů. `Scenario.run_id()` = `<scenario_id>-s<seed>-<hash8>` (deterministické → cache).
+- `interpretation.status` = `supported | partial | unsupported`. UI ho musí ukázat.
+
+## 3. ID entit (generuje baseline, deterministicky ze seed + company)
+
+`REG1..`, `ST01..`, `SUP01..`, `CAT01..`, `P0001..`, `C00001..`, `PO000001..`, `D000001..`, `T0000001..`, `CMP0001..`.
+Každý dodavatel zásobuje 1–2 kategorie, každá kategorie má ≥ 2 dodavatele (substituce). Defaultní company musí obsahovat `SUP03`, `SUP05`, `REG1`, `REG2`, `REG3`.
+
+## 4. Simulace (`types.SimResult`, `engine/base.py`)
+
+- **Granularita: store × product × den, agregovaně.** Jednotlivé účtenky vznikají až v datové vrstvě. Smyčka jen přes dny (180), uvnitř numpy pole `[S, P]`.
+- Mechaniky mění jen `DayDrivers` (`traffic_mult[S]`, `propensity_mult[S,P]`, `lead_time_extra[K]`, `competitor_index[R,C]`). Následky počítají sdílená pravidla v `engine/rules.py`.
+- **Náhoda jen přes `rng.gen(seed, stream, day)` s pevným tvarem polí** (losuj celé `[S,P]`, i když potřebuješ pár prvků). Jinak kontrafaktuál a diff nefungují.
+- `SimResult.store_product_daily` obsahuje i latentní `demand`, `lost`, `substituted_in` – ty se **neexportují**, jdou jen do ground truth.
+
+## 5. Run na disku
+
+```
+runs/<run_id>/
+  scenario.json
+  meta.json                 # run_id, created, seed, scale, timings{baseline,sim,sim_cf,dataset,checks,total}, row_counts
+  dataset.sqlite            # JEDINÉ, co vidí analytika, UI-vyšetřování a MCP agent
+  dataset_csv/*.csv         # SHOULD (export)
+  checks.json               # [{name, passed, detail}]
+  _truth/                   # skrytá pravda – jen pipeline, ground_truth, scoring, counterfactual view
+    ground_truth.json
+    counterfactual_daily.csv
+    latent.csv.gz           # demand/lost/substituted_in (volitelné)
+  agent_log.jsonl           # SHOULD – volání MCP toolů
+  agent_answer.json         # SHOULD – odpověď agenta
+  teaching_pack/            # SHOULD
+```
+
+## 6. Kontroly konzistence (`data/validate.py`, jen SQL nad dataset.sqlite)
+
+| # | kontrola | pravidlo |
+|---|---|---|
+| 1 | primary keys | žádné duplicity PK v žádné tabulce |
+| 2 | foreign keys | každý FK odkazuje na existující řádek (NULL customer_id povolen) |
+| 3 | chronologie dodávek | `delivered_date >= order_date` |
+| 4 | bilance zásob | `stock_close = stock_open + received - sold`, `stock_close >= 0` |
+| 5 | návaznost zásob | `stock_open(d) = stock_close(d-1)` |
+| 6 | příjem = dodávky | `sum(received)` po store×product×den = `sum(qty_delivered)` dodávek toho dne |
+| 7 | prodej = účtenky | `sum(sold)` v inventory_daily = `sum(qty)` v transaction_items po store×product×den |
+| 8 | účtenky sedí | `total_amount = sum(line_amount)`, `n_items = počet řádků`, `line_amount = qty × unit_price` |
+| 9 | ceny | `unit_price` na řádku = ceník produktu (> 0) |
+| 10 | návštěvnost ≥ nákupy | `visitors >= count(transactions)` po store×den |
+| 11 | období | všechna data v `[period.start, period.start + days)` |
+| 12 | stížnosti | `complaint.date` v období, reason ∈ {out_of_stock, price, quality, service} |
+| 13 | faktury (SHOULD) | `amount = qty_delivered × unit_cost`, dobropis jen u pozdních dodávek |
+
+Kontroly píše Michal, **reviewuje Vojta** (nezávislost na autorovi enginu).
+
+## 7. API pro UI (David volá jen tohle)
+
+```python
+from story2data.pipeline import run, list_runs              # run(scenario, force=False) -> RunResult
+from story2data.llm.interpreter import interpret            # interpret(text, baseline, base=None) -> Scenario
+from story2data.data.baseline import build_baseline         # pro interpret() a pro popis firmy v UI
+from story2data.data.store import open_dataset              # read-only sqlite3.Connection
+from story2data.schema import TABLES                        # ER diagram, vrstvy tabulek
+from story2data.analytics.decomposition import decompose    # -> [period, group, revenue, visitors, transactions, conversion, avg_basket]
+from story2data.analytics.investigate import investigate    # -> Findings(symptom, localized, mechanisms, hypotheses)
+from story2data.analytics.counterfactual import counterfactual_series  # -> [date, group, revenue_actual, revenue_cf, gap_abs, gap_pct]
+from story2data.evaluation.scoring import score             # SHOULD
+```
+`RunResult.checks` → zelené „13/13 kontrol OK“. Body zlomu v grafech **vždy z `investigate()`**, nikdy z ground truth (kromě tlačítka „Odhalit pravdu“).
+
+## 8. Odpověď agenta / studenta (pro `evaluation/scoring.py`)
+
+```json
+{
+  "primary_cause": {"type": "supplier_delay | competitor_price_war | none | other", "entity": "SUP03"},
+  "start_date": "2026-03-02",
+  "affected": {"categories": ["CAT02"], "regions": [], "stores": []},
+  "impact_estimate_pct": 12.5,
+  "evidence": [{"claim": "…", "sql": "SELECT …"}],
+  "alternatives_rejected": [{"hypothesis": "marketing_campaign", "reason": "…"}],
+  "confidence": 0.8
+}
+```
+Váhy: typ 30 · entita 20 · načasování 15 (±7 dní plně, ±14 půl) · rozsah 20 (Jaccard) · důkazy 15 (SQL musí projít read-only a vrátit řádky).
+
+## 9. Výkon
+
+Demo scale (12 prodejen × 120 produktů × 180 dní): `simulate` < 1 s, celý `pipeline.run` včetně kontrafaktuálu a rozpadu na účtenky < 5 s. Re-run se stejným scénářem = cache (okamžitě).

@@ -1,1 +1,10 @@
+.DS_Store
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+.pytest_cache/
+runs/*
+!runs/.gitkeep
 node_modules/
