@@ -1,10 +1,11 @@
 // Agent – MCP detektiv naslepo: log volání, závěr, skóre (SHOULD).  Vlastník: David.  Zadání: docs/tasks/03_david_ui.md
 // Slepé runy B1..B4 (scripts/make_blind_set.py -> runs/blind/) z GET /api/blind; ID mají tvar "blind/B1-…".
 import { Accordion, Button, CopyButton } from '@mantine/core'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bot, Check, Copy, Eye, FileSearch, Gauge, ScrollText } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../api/client.ts'
+import AgentRunner from '../components/AgentRunner.tsx'
 import { Empty, ErrorNote, Loading, Note, PageHeader, Panel, Tag } from '../components/ui.tsx'
 import { causeLabel, longDate, pct } from '../format.ts'
 
@@ -49,16 +50,29 @@ function AgentAnswer({ answer }: { answer: Answer }) {
 
 function Detail({ runId }: { runId: string }) {
   const [revealed, setRevealed] = useState(false)
-  const agent = useQuery({ queryKey: ['agent', runId], queryFn: () => api.agent(runId) })
+  const queryClient = useQueryClient()
+  const agent = useQuery({
+    queryKey: ['agent', runId], queryFn: () => api.agent(runId),
+    refetchInterval: (query) => (query.state.data?.status?.state === 'running' ? 2000 : false),
+  })
+  // po doběhnutí se musí obnovit i štítky u dlaždic scénářů
+  const state = agent.data?.status?.state
+  const previous = useRef(state)
+  useEffect(() => {
+    if (previous.current === 'running' && state !== 'running') void queryClient.invalidateQueries({ queryKey: ['blind'] })
+    previous.current = state
+  }, [state, queryClient])
   const truth = useQuery({ queryKey: ['agentTruth', runId], queryFn: () => api.truth(runId), enabled: revealed })
   if (agent.isError) return <ErrorNote title="Výsledek agenta není dostupný" error={agent.error} onRetry={() => void agent.refetch()} />
   if (!agent.data) return <Loading title="Načítám výsledek agenta" />
-  const { answer, score, log } = agent.data
+  const { answer, score, log, status } = agent.data
+  const running = status?.state === 'running'
   const causes = (truth.data?.events ?? []).filter((e) => e.role === 'cause')
   return (
     <>
-      {!answer ? <Empty icon={FileSearch} title="Agent tenhle scénář ještě neřešil">Připojte agenta přes MCP server nad tímto datasetem. Jeho odpověď se pak zobrazí tady.</Empty>
-        : <Panel icon={FileSearch} title="Závěr agenta"><AgentAnswer answer={answer as Answer} /></Panel>}
+      <AgentRunner runId={runId} status={status} log={log} hasAnswer={!!answer} />
+      {answer ? <Panel icon={FileSearch} title="Závěr agenta"><AgentAnswer answer={answer as Answer} /></Panel>
+        : !running && <Empty icon={FileSearch} title="Agent tenhle scénář ještě neřešil">Spusťte ho tlačítkem výše. Stejné nástroje nabízí i MCP server, takže jde připojit i vlastního agenta.</Empty>}
       {score && (
         <Panel icon={Gauge} title={`Skóre ${score.total} ze 100`} subtitle="Hodnocení proti skryté pravdě.">
           <div className="stack tight">{Object.entries(score.breakdown).map(([name, value]) => {
@@ -74,7 +88,7 @@ function Detail({ runId }: { runId: string }) {
           {score.notes.map((note) => <p className="hint" key={note}>{note}</p>)}
         </Panel>
       )}
-      {log.length > 0 && (
+      {log.length > 0 && !running && (
         <Panel icon={ScrollText} title="Jak agent postupoval">
           <Accordion chevronPosition="left"><Accordion.Item value="log">
             <Accordion.Control><span className="body-text">Zobrazit volání nástrojů ({log.length})</span></Accordion.Control>

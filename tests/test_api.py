@@ -119,7 +119,7 @@ def test_blind_runs_and_agent_with_slash_id(tmp_path, monkeypatch):
     (run / "_truth" / "ground_truth.json").write_text(json.dumps({"events": [], "propagation": [], "counterfactual": {}}))
     blind = client.get("/api/blind").json()
     assert [(b["run_id"], b["has_answer"]) for b in blind] == [("blind/B1-s1-abc", False)]
-    assert client.get("/api/runs/blind%2FB1-s1-abc/agent").json() == {"log": [], "answer": None, "score": None}
+    assert client.get("/api/runs/blind%2FB1-s1-abc/agent").json() == {"log": [], "answer": None, "score": None, "status": {"state": "idle"}}
     assert client.get("/api/runs/blind%2FB1-s1-abc/truth").status_code == 200
     assert client.get("/api/runs/blind%2F..%2F..%2Fetc/agent").status_code in (400, 404)
 

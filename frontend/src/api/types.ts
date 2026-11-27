@@ -141,7 +141,22 @@ export interface CompareResult {
   revenue: { period: string; a: number; b: number }[]
 }
 
+export interface AgentStatus {
+  state: 'idle' | 'running' | 'done' | 'error'
+  model?: string
+  started?: string
+  turns?: number
+  seconds?: number
+  error?: string | null
+  input_tokens?: number
+  output_tokens?: number
+  cache_read_tokens?: number
+  cache_write_tokens?: number
+  cost_usd?: number              // odhad podle ceníku, jen u výchozího modelu
+}
+
 export interface AgentRun {
+  status?: AgentStatus
   log: { ts: string; tool: string; args: Record<string, unknown>; result_preview: string }[]
   answer: Record<string, unknown> | null
   score: { total: number; breakdown: Record<string, number>; notes: string[] } | null
