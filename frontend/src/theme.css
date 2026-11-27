@@ -528,6 +528,66 @@ body {
 }
 .agent-steps li:not(:last-child) { opacity: 0.65; }
 
+/* ---------- nabídka běhů ---------- */
+.run-dropdown {
+  max-height: min(70vh, 440px);
+  overflow-y: auto;
+  overscroll-behavior: contain; /* na konci seznamu se nezačne posouvat stránka za ním */
+  box-shadow: var(--shadow-popup);
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+/* ---------- Mapa dat ---------- */
+.map-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.map-layout.with-detail { grid-template-columns: minmax(0, 1fr) 260px; }
+@media (max-width: 860px) { .map-layout.with-detail { grid-template-columns: minmax(0, 1fr); } }
+.map-stage {
+  position: relative;
+  height: min(72vh, 660px);
+  min-height: 420px;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: #0f1729;
+}
+.map-stage canvas,
+.map-stage svg { width: 100%; height: 100%; display: block; touch-action: none; }
+.map-help {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 8px;
+  text-align: center;
+  font-size: 0.72rem;
+  color: #8391ab;
+  pointer-events: none;
+}
+.map-tooltip {
+  position: absolute;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: #1d2942;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #e6ecf7;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.map-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: min(72vh, 660px);
+  overflow-y: auto;
+}
+.map-key { width: 9px; height: 9px; display: inline-block; flex: none; }
+.map-key.square { border-radius: 2px; }
+.map-key.diamond { transform: rotate(45deg) scale(0.9); }
+.map-key.ring { border-radius: 50%; border: 2px solid; background: var(--text-tertiary); }
+.legend .map-key.ring { border-color: var(--text-secondary) !important; }
+
 /* ---------- tabulky ---------- */
 .master-detail {
   display: grid;
