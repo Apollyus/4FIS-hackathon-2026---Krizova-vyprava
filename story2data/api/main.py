@@ -12,11 +12,12 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import sqlite3
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel
 
 from story2data import config
@@ -42,10 +43,41 @@ def to_json(obj: Any) -> Any:
 
 
 def run_dir(run_id: str) -> Path:
-    d = config.RUNS_DIR / run_id
+    root = config.RUNS_DIR.resolve()
+    d = (root / run_id).resolve()
+    if root not in d.parents or d == root:
+        raise HTTPException(400, "Neplatné ID běhu")
     if not (d / "meta.json").exists():
         raise HTTPException(404, f"run {run_id} neexistuje")
     return d
+
+
+def unavailable(exc: NotImplementedError) -> HTTPException:
+    return HTTPException(503, f"Závislá funkce zatím není dostupná: {exc}")
+
+
+def read_json(path: Path, description: str) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise HTTPException(404, f"{description} nebyl nalezen") from exc
+    except (json.JSONDecodeError, OSError) as exc:
+        raise HTTPException(500, f"{description} nelze načíst") from exc
+
+
+def dataset(run_id: str) -> sqlite3.Connection:
+    from story2data.data.store import open_dataset
+
+    try:
+        connection = open_dataset(run_dir(run_id), read_only=True)
+        connection.row_factory = sqlite3.Row
+        return connection
+    except FileNotFoundError as exc:
+        raise HTTPException(404, f"Dataset běhu {run_id} nebyl nalezen") from exc
+    except sqlite3.Error as exc:
+        raise HTTPException(500, f"Dataset běhu {run_id} nelze otevřít") from exc
+    except NotImplementedError as exc:
+        raise unavailable(exc) from exc
 
 
 class InterpretIn(BaseModel):
@@ -67,28 +99,72 @@ def examples() -> list[dict]:
 @app.post("/api/baseline")
 def baseline(scenario: Scenario) -> dict:
     """-> BaselineSummary (regions, categories, suppliers s category_ids, stores) pro selectboxy v UI."""
-    raise NotImplementedError("TODO(David): build_baseline(scenario) -> zjednodušený JSON")
+    from story2data.data.baseline import build_baseline
+
+    try:
+        value = build_baseline(scenario)
+        products = value.products
+        supplier_categories = products.groupby("supplier_id")["category_id"].apply(lambda items: sorted(set(items))).to_dict()
+        return to_json({
+            "regions": value.regions[["region_id", "name"]],
+            "categories": value.categories[["category_id", "name", "price_sensitivity"]],
+            "suppliers": [{"supplier_id": row.supplier_id, "name": row.name,
+                           "category_ids": supplier_categories.get(row.supplier_id, [])}
+                          for row in value.suppliers.itertuples()],
+            "stores": value.stores[["store_id", "name", "region_id"]],
+        })
+    except NotImplementedError as exc:
+        raise unavailable(exc) from exc
 
 
 @app.post("/api/interpret")
 def interpret(body: InterpretIn) -> dict:
-    raise NotImplementedError("TODO(David): llm.interpreter.interpret(text, build_baseline(base), base)")
+    from story2data.data.baseline import build_baseline
+    from story2data.llm.interpreter import interpret as interpret_text
+
+    base = body.base
+    if base is None:
+        examples = sorted(config.EXAMPLES_DIR.glob("*.json"))
+        if not examples:
+            raise HTTPException(503, "Není dostupný výchozí scénář")
+        base = Scenario.load(str(examples[0]))
+    try:
+        return to_json(interpret_text(body.text, build_baseline(base), base))
+    except NotImplementedError as exc:
+        raise unavailable(exc) from exc
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(422, f"Scénář se nepodařilo interpretovat: {exc}") from exc
 
 
 # ---------- běhy ----------
 @app.post("/api/runs")
 def create_run(body: RunIn) -> dict:
-    raise NotImplementedError("TODO(David): pipeline.run(scenario, force) -> to_json(RunResult)")
+    from story2data.pipeline import run
+
+    try:
+        result = to_json(run(body.scenario, force=body.force))
+        return {"run_id": result["run_id"], "checks": result["checks"], "timings": result["timings"]}
+    except NotImplementedError as exc:
+        raise unavailable(exc) from exc
 
 
 @app.get("/api/runs")
 def list_runs() -> list[dict]:
-    raise NotImplementedError("TODO(David): pipeline.list_runs()")
+    from story2data.pipeline import list_runs as list_pipeline_runs
+
+    try:
+        return to_json(list_pipeline_runs())
+    except NotImplementedError as exc:
+        raise unavailable(exc) from exc
 
 
 @app.get("/api/runs/{run_id}")
 def get_run(run_id: str) -> dict:
-    raise NotImplementedError("TODO(David): {meta, scenario, checks} z run_dir")
+    directory = run_dir(run_id)
+    meta = read_json(directory / "meta.json", "Metadata běhu")
+    scenario = read_json(directory / "scenario.json", "Scénář běhu")
+    checks = read_json(directory / "checks.json", "Kontroly běhu")
+    return {"meta": meta, "scenario": scenario, "checks": checks}
 
 
 # ---------- data ----------
@@ -99,41 +175,123 @@ def schema() -> dict:
 
 @app.get("/api/runs/{run_id}/tables")
 def tables(run_id: str) -> list[dict]:
-    raise NotImplementedError("TODO(David): [{name, layer, rows}] z dataset.sqlite")
+    connection = dataset(run_id)
+    try:
+        result = []
+        for name, spec in TABLES.items():
+            exists = connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone()
+            if exists:
+                count = connection.execute(f'SELECT COUNT(*) FROM "{name}"').fetchone()[0]
+                result.append({"name": name, "layer": spec["layer"], "rows": count})
+        return result
+    except sqlite3.Error as exc:
+        raise HTTPException(500, f"Tabulky datasetu nelze načíst: {exc}") from exc
+    finally:
+        connection.close()
 
 
 @app.get("/api/runs/{run_id}/tables/{name}")
-def table_rows(run_id: str, name: str, limit: int = 200, offset: int = 0) -> list[dict]:
-    raise NotImplementedError("TODO(David): SELECT * ... LIMIT/OFFSET, name ověřit proti TABLES (SQL injection!)")
+def table_rows(run_id: str, name: str, limit: int = Query(200, ge=1, le=1000), offset: int = Query(0, ge=0)) -> list[dict]:
+    if name not in TABLES:
+        raise HTTPException(404, f"Neznámá tabulka: {name}")
+    connection = dataset(run_id)
+    try:
+        exists = connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone()
+        if not exists:
+            raise HTTPException(404, f"Tabulka {name} v tomto běhu neexistuje")
+        cursor = connection.execute(f'SELECT * FROM "{name}" LIMIT ? OFFSET ?', (limit, offset))
+        return [dict(row) for row in cursor.fetchall()]
+    except sqlite3.Error as exc:
+        raise HTTPException(500, f"Řádky tabulky nelze načíst: {exc}") from exc
+    finally:
+        connection.close()
 
 
 # ---------- analytika ----------
 @app.get("/api/runs/{run_id}/decompose")
 def decompose(run_id: str, by: str = "total", freq: str = "W") -> list[dict]:
-    raise NotImplementedError("TODO(David): analytics.decomposition.decompose(open_dataset(...), by, freq)")
+    if by not in {"total", "region", "store", "category", "region_category"} or freq not in {"D", "W"}:
+        raise HTTPException(422, "Neplatné členění nebo frekvence rozkladu")
+    from story2data.analytics.decomposition import decompose as decompose_data
+
+    connection = dataset(run_id)
+    try:
+        return to_json(decompose_data(connection, by=by, freq=freq))
+    except NotImplementedError as exc:
+        raise unavailable(exc) from exc
+    finally:
+        connection.close()
 
 
 @app.get("/api/runs/{run_id}/investigate")
 def investigate(run_id: str) -> dict:
-    raise NotImplementedError("TODO(David): analytics.investigate.investigate(open_dataset(...))")
+    from story2data.analytics.investigate import investigate as investigate_data
+
+    connection = dataset(run_id)
+    try:
+        return to_json(investigate_data(connection))
+    except NotImplementedError as exc:
+        raise unavailable(exc) from exc
+    finally:
+        connection.close()
 
 
 @app.get("/api/runs/{run_id}/truth")
 def truth(run_id: str) -> dict:
-    raise NotImplementedError("TODO(David): run_dir/_truth/ground_truth.json")
+    directory = run_dir(run_id)
+    return read_json(directory / config.TRUTH_SUBDIR / "ground_truth.json", "Ground truth")
 
 
 @app.get("/api/runs/{run_id}/counterfactual")
 def counterfactual(run_id: str, by: str = "total") -> list[dict]:
-    raise NotImplementedError("TODO(David): analytics.counterfactual.counterfactual_series(run_dir, by)")
+    if by not in {"total", "region", "store", "category", "region_category"}:
+        raise HTTPException(422, "Neplatné členění kontrafaktuálu")
+    from story2data.analytics.counterfactual import counterfactual_series as get_counterfactual
+
+    try:
+        return to_json(get_counterfactual(run_dir(run_id), by=by))
+    except NotImplementedError as exc:
+        raise unavailable(exc) from exc
 
 
 @app.get("/api/runs/{run_id}/compare/{other_id}")
 def compare(run_id: str, other_id: str) -> dict:
     """-> CompareResult. Metriky počítá analytics (Vojta) – přidat funkci analytics.compare.compare_runs."""
-    raise NotImplementedError
+    if run_id == other_id:
+        raise HTTPException(422, "Běh nelze porovnat sám se sebou")
+    from story2data.analytics.compare import compare_runs
+
+    first = dataset(run_id)
+    try:
+        second = dataset(other_id)
+    except Exception:
+        first.close()
+        raise
+    try:
+        return to_json(compare_runs(first, second))
+    except NotImplementedError as exc:
+        raise unavailable(exc) from exc
+    finally:
+        first.close()
+        second.close()
 
 
 @app.get("/api/runs/{run_id}/agent")
 def agent(run_id: str) -> dict:
-    raise NotImplementedError("TODO(David, SHOULD): agent_log.jsonl + agent_answer.json + evaluation.scoring.score")
+    directory = run_dir(run_id)
+    log_path, answer_path = directory / "agent_log.jsonl", directory / "agent_answer.json"
+    log = []
+    if log_path.exists():
+        try:
+            log = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        except (json.JSONDecodeError, OSError) as exc:
+            raise HTTPException(500, "Log agenta nelze načíst") from exc
+    answer = read_json(answer_path, "Odpověď agenta") if answer_path.exists() else None
+    result = {"log": log, "answer": answer, "score": None}
+    if answer is not None:
+        from story2data.evaluation.scoring import score
+        try:
+            result["score"] = to_json(score(answer, directory))
+        except NotImplementedError:
+            pass
+    return result
