@@ -17,6 +17,8 @@ export default function ScenarioPage() {
   const [story, setStory] = useState('Od března dodavatel SUP03 dodává se zpožděním a v kategoriích CAT01 a CAT02 dochází zboží.')
   const baseline = useQuery({ queryKey: ['baseline', scenario?.seed, scenario?.company], queryFn: () => api.baseline(scenario!), enabled: !!scenario })
   const interpret = useMutation({ mutationFn: () => api.interpret(story, scenario ?? undefined), onSuccess: setScenario })
+  const [quickText, setQuickText] = useState('Síť 20 prodejen v 5 regionech, data za rok 2025. Od května začne dodavatel mléčných výrobků postupně dodávat pozdě, až o 8 dní. Zároveň běží reklamní kampaň.')
+  const quick = useMutation({ mutationFn: () => api.story(quickText), onSuccess: (res) => { setScenario(res.scenario); void queryClient.invalidateQueries({queryKey:['runs']}); setRunId(res.run.run_id); navigate(`/investigation?run=${encodeURIComponent(res.run.run_id)}`) } })
   const create = useMutation({ mutationFn: () => api.createRun(scenario!), onSuccess: (run) => { void queryClient.invalidateQueries({queryKey:['runs']}); setRunId(run.run_id); navigate(`/data?run=${encodeURIComponent(run.run_id)}`) } })
   useEffect(() => { if (!scenario && examples.data?.length) setScenario(examples.data[0]) }, [examples.data, scenario])
   const update = (change: (current: Scenario) => Scenario) => setScenario((current) => current ? change(current) : current)
@@ -39,6 +41,17 @@ export default function ScenarioPage() {
   return (
     <Stack>
       <Title order={2}>Scénář</Title>
+      <Card withBorder bg="blue.0"><Stack>
+        <Title order={3}>Vytvořit data z pár vět</Title>
+        <Text size="sm" c="dimmed">Popiš firmu (počet prodejen, regionů, období) a co se v ní stalo. Zbytek doplníme a rovnou vygenerujeme celý dataset.</Text>
+        <Textarea aria-label="Pár vět o firmě a příběhu" minRows={3} autosize value={quickText} onChange={(e)=>setQuickText(e.currentTarget.value)} />
+        <Group justify="space-between">
+          <Text size="xs" c="dimmed">Trvá 10–40 s podle velikosti firmy a délky období (simulace, kontrafaktuál, kontroly). Stejný text podruhé = okamžitě z cache.</Text>
+          <Button size="md" loading={quick.isPending} disabled={!quickText.trim()} onClick={()=>quick.mutate()}>Vytvořit data</Button>
+        </Group>
+        {quick.isError && <Alert color="red" title="Data se nepodařilo vytvořit">{quick.error.message}</Alert>}
+      </Stack></Card>
+      <Text fw={600} mt="sm">Nebo krok po kroku: interpretace → úprava parametrů → generování</Text>
       <Textarea label="Příběh firmy" minRows={3} value={story} onChange={(e)=>setStory(e.currentTarget.value)} />
       <Group>
         <Select label="Vzorový příběh" placeholder="Vyberte příklad" data={examples.data.map((s)=>({value:s.scenario_id,label:s.scenario_id==='no_event'?'Nic se nestalo':s.scenario_id==='price_war'?'Cenová válka':s.scenario_id==='combo'?'Kombinace':'Dodavatelské zpoždění'}))}

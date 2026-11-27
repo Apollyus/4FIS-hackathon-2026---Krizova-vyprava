@@ -136,6 +136,27 @@ def interpret(body: InterpretIn) -> dict:
         raise HTTPException(422, f"Scénář se nepodařilo interpretovat: {exc}") from exc
 
 
+class StoryIn(BaseModel):
+    text: str
+    force: bool = False
+
+
+@app.post("/api/story")
+def story(body: StoryIn) -> dict:
+    """Pár vět -> celý dataset. Logika je ve story2data.story.generate (setup firmy + události + pipeline)."""
+    from story2data.story import generate
+
+    try:
+        scenario, result = generate(body.text, force=body.force)
+    except NotImplementedError as exc:
+        raise unavailable(exc) from exc
+    except ValueError as exc:                          # nepodporovaný příběh / nevalidní výstup LLM
+        raise HTTPException(422, str(exc)) from exc
+    r = to_json(result)
+    return {"scenario": to_json(scenario),
+            "run": {"run_id": r["run_id"], "checks": r["checks"], "timings": r["timings"]}}
+
+
 # ---------- běhy ----------
 @app.post("/api/runs")
 def create_run(body: RunIn) -> dict:

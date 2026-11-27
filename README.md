@@ -51,6 +51,7 @@ pip install -r requirements.txt
 cp .env.example .env            # doplň API klíč (bez něj jede fallback na vzorové scénáře)
 pytest -q                        # testy kontraktu – musí vždy projít
 python scripts/run_scenario.py contracts/examples/supplier_delay.json   # po milníku M1
+python scripts/story.py "Síť 20 prodejen v 5 regionech, data za rok 2025. Od května dodavatel mléčných výrobků dodává pozdě."
 uvicorn story2data.api.main:app --reload --port 8000
 
 # frontend (druhý terminál)
@@ -73,6 +74,7 @@ story2data/
   evaluation/  ground_truth.py scoring.py teaching_pack.py                                               (Vojta)
   analytics/compare.py                                                                                   (Vojta)
   pipeline.py  mcp_server.py  config.py                                                                  (Vojta)
+  story.py     pár vět -> setup firmy + události -> pipeline (s LLM i bez)                              (Vojta)
   api/main.py  FastAPI – tenká vrstva nad kontraktem pro frontend                                        (David)
 frontend/      React + Vite + TS: src/api (typy, klient), src/mocks, src/pages, src/components            (David)
 contracts/examples/   vzorové scénáře (supplier_delay, price_war, no_event, combo)

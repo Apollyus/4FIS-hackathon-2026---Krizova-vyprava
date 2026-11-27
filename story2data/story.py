@@ -1,0 +1,358 @@
+"""Pár vět -> celý dataset.  Vlastník: Vojta (orchestrace nad interpretem a pipeline).
+
+    generate("Síť 20 prodejen v 5 regionech, data za rok 2025. Od května začne dodavatel mléčných
+              výrobků postupně dodávat pozdě, až o 8 dní. Zároveň běží reklamní kampaň.")
+
+Kroky:
+  1. setup   – z textu nastavení firmy a období (počty prodejen/regionů/dodavatelů…, období, obtížnost, seed)
+  2. baseline – firma podle setupu (ID dodavatelů a regionů závisí na velikosti firmy, proto až teď)
+  3. události – Michalův llm.interpreter.interpret(text, baseline, base)
+  4. pipeline.run(scenario) -> dataset, ground truth, kontroly
+
+S LLM: krok 1 jde přes structured output, krok 3 přes interpreter.
+Bez LLM (není klíč / LLM_PROVIDER=none / výpadek): oba kroky dělá heuristika níže (čísla, klíčová
+slova, měsíce, města, kategorie). Výsledek má vždy status "partial" a poznámku, že šlo o heuristiku –
+uživatel to v UI vidí. Nic se netiše nepřekládá: nepodporované věty jdou do unsupported_parts.
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+from datetime import date
+
+from story2data.data.baseline import build_baseline
+from story2data.llm.client import LLMUnavailable, complete_json
+from story2data.scenario import Company, Scenario
+from story2data.types import Baseline, RunResult
+
+# Meze = meze v scenario.Company / Period (přetečení se ořízne, ne odmítne).
+_BOUNDS = {"n_regions": (1, 8), "n_stores": (2, 60), "n_suppliers": (2, 30), "n_categories": (3, 20),
+           "n_products": (20, 1000), "n_customers": (100, 200_000), "period_days": (28, 730)}
+
+# ======================================================================================= helpers
+def _norm(s: str) -> str:
+    """Malá písmena bez diakritiky."""
+    return "".join(c for c in unicodedata.normalize("NFKD", s.lower()) if not unicodedata.combining(c))
+
+
+def _clamp(key: str, v: int | None) -> int | None:
+    if v is None:
+        return None
+    lo, hi = _BOUNDS[key]
+    return int(min(hi, max(lo, v)))
+
+
+_WORD_NUMS = {"jeden": 1, "jedna": 1, "dva": 2, "dve": 2, "tri": 3, "ctyri": 4, "pet": 5, "sest": 6,
+              "sedm": 7, "osm": 8, "devet": 9, "deset": 10, "dvanact": 12, "patnact": 15, "dvacet": 20,
+              "tricet": 30, "ctyricet": 40, "padesat": 50, "sto": 100}
+
+
+def _prep(text: str) -> str:
+    """Normalizace pro regexy: bez diakritiky, slovní čísla -> číslice, '6 000' -> '6000'."""
+    t = _norm(text)
+    t = re.sub(r"(?<=\d)[  ](?=\d{3}\b)", "", t)
+    return re.sub(r"\b(" + "|".join(_WORD_NUMS) + r")\b", lambda m: str(_WORD_NUMS[m.group(1)]), t)
+
+
+def _sentences(text: str) -> list[str]:
+    return [s.strip() for s in re.split(r"(?<=[.!?;])\s+|\n+", text) if s.strip()]
+
+
+def _clauses(text: str) -> list[str]:
+    """Věty dál rozdělené na části „…, a pak …“ – jedna část = nejvýš jedna událost v čase."""
+    out = []
+    for sent in _sentences(text):
+        out += [c.strip(" ,") for c in re.split(r",?\s+(?:a\s+)?(?:pak|potom|později|následně|zatímco|načež)\s+", sent) if c.strip(" ,")]
+    return out
+
+
+# Klíčová slova (normalizovaná, bez diakritiky; hledá se jako začátek slova)
+_KW = {
+    "supplier_delay": ["dodavatel", "dodav", "zpozd", "pozde", "logistik", "nedoraz", "nedodav", "nestih"],
+    "competitor_price_war": ["konkurenc", "zlevn", "cenov", "diskont", "podsek", "levnejs"],
+    "marketing_campaign": ["kampan", "reklam", "marketing", "letak", "propagac"],
+    "none": ["nic se nestal", "nic mimoradn", "kontrolni", "bez udalost", "vse normal"],
+}
+_UNSUPPORTED = ["krad", "kradez", "stavk", "pocasi", "nemoc", "pozar", "povoden", "hacker", "kyber",
+                "zdraz", "inflac", "covid", "pandem", "odchod manazer", "propust", "vyhodil"]
+
+_MONTHS = [("ledn", 1), ("unor", 2), ("brez", 3), ("dub", 4), ("kvet", 5), ("cervenc", 7), ("cerven", 6),
+           ("cervn", 6), ("srp", 8), ("zari", 9), ("rij", 10), ("listopad", 11), ("prosin", 12)]
+
+# synonyma kategorií (stemy) – klíč = normalizovaný název kategorie z baseline
+_CAT_SYNONYMS = {
+    "pecivo": ["peciv", "pekar", "chleb", "rohlik", "housk"],
+    "mlecne": ["mlec", "mlek", "jogurt", "syr", "masl", "tvaroh"],
+    "napoje": ["napoj", "piti", "limonad", "pivo", "minerak", "dzus"],
+    "ovoce a zelenina": ["ovoc", "zelenin", "brambor", "banan"],
+    "maso": ["maso", "masn", "uzenin", "kure", "vepr"],
+    "drogerie": ["droger", "cistic", "pracich", "hygien"],
+    "trvanlive": ["trvanliv", "testovin", "ryz", "mouk"],
+    "mrazene": ["mrazen", "zmrzlin"],
+    "sladkosti": ["sladkost", "cokolad", "susenk", "bonbon"],
+    "slane snacky": ["snack", "chips", "slane"],
+    "lahudky": ["lahud", "salat", "pomazank"],
+    "kava a caj": ["kav", "caj"],
+    "detske zbozi": ["detsk", "plen"],
+    "zvirata": ["zvir", "psi ", "kock", "granul"],
+    "alkohol": ["alkohol", "vino", "lihovin"],
+}
+
+
+def _has(t: str, stems: list[str]) -> bool:
+    return any(re.search(r"\b" + re.escape(s), t) for s in stems)
+
+
+def _num(pattern: str, t: str) -> int | None:
+    m = re.search(pattern, t)
+    return int(m.group(1)) if m else None
+
+
+# ======================================================================================= 1. setup
+_SETUP_SCHEMA = {
+    "type": "object",
+    "properties": {
+        **{k: {"type": ["integer", "null"]} for k in
+           ("n_regions", "n_stores", "n_suppliers", "n_categories", "n_products", "n_customers", "period_days", "seed")},
+        "company_name": {"type": ["string", "null"]},
+        "period_start": {"type": ["string", "null"], "description": "YYYY-MM-DD"},
+        "difficulty": {"type": ["string", "null"], "enum": ["easy", "medium", "hard", None]},
+        "notes": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["n_regions", "n_stores", "n_suppliers", "n_categories", "n_products", "n_customers",
+                 "period_days", "seed", "company_name", "period_start", "difficulty", "notes"],
+    "additionalProperties": False,
+}
+
+_SETUP_SYSTEM = """\
+Z českého popisu maloobchodní sítě vytáhni JEN nastavení simulace (velikost firmy, období, obtížnost).
+Události příběhu (zpoždění dodavatele, cenová válka, kampaň…) IGNORUJ – zpracuje je jiný krok.
+Co v textu není, nastav na null (doplní se výchozí hodnoty). Nevymýšlej čísla.
+- n_regions 1–8, n_stores 2–60, n_suppliers 2–30, n_categories 3–20, n_products 20–1000, n_customers 100–200000
+- period_start = začátek sledovaného období (např. „data za rok 2025“ -> 2025-01-01). NE začátek události.
+- period_days 28–730 („půl roku“ = 182, „rok“ = 365)
+- difficulty: easy („jednoduché“, „pro začátečníky“), hard („těžké“, „zákeřné“), jinak null
+- notes: krátké poznámky česky k tomu, co jsi převedl."""
+
+
+def _setup_heuristic(text: str) -> dict:
+    """Nastavení firmy z textu bez LLM. Bere jen věty, které nepopisují událost."""
+    setup_sents = [s for s in _sentences(text)
+                   if not any(_has(_prep(s), _KW[k]) for k in ("supplier_delay", "competitor_price_war", "marketing_campaign"))]
+    t_setup = " ".join(_prep(s) for s in setup_sents)
+    t_all = _prep(text)
+    out: dict = {k: None for k in _SETUP_SCHEMA["required"]}
+    out["notes"] = []
+    # počty klidně i z vět s událostí ("20 prodejen" se nikde jinde neplete)
+    out["n_stores"] = _num(r"(\d+)\s*(?:prodej|poboc|pobock|obchod|filial|supermarket|market)", t_all)
+    out["n_regions"] = _num(r"(\d+)\s*(?:region|kraj|oblast)", t_all)
+    out["n_suppliers"] = _num(r"(\d+)\s*dodavatel", t_all)
+    out["n_categories"] = _num(r"(\d+)\s*kategori", t_all)
+    out["n_products"] = _num(r"(\d+)\s*(?:produkt|polozek|polozk|sku|druh)", t_all)
+    m = re.search(r"(\d+)\s*(tisic|tis\.?)?\s*(?:zakazn|klient|stalych)", t_all)
+    if m:
+        out["n_customers"] = int(m.group(1)) * (1000 if m.group(2) else 1)
+    seed = _num(r"\bseed\D{0,3}(\d+)", t_all)
+    out["seed"] = seed
+    # období jen z vět bez událostí (jinak "10 týdnů cenové války" = délka období)
+    if re.search(r"\b(pul ?roku|pulrok)", t_setup):
+        out["period_days"] = 182
+    elif (n := _num(r"(\d+)\s*rok", t_setup)) and n <= 2:
+        out["period_days"] = 365 * n
+    elif re.search(r"\b(cely rok|za rok|jeden rok|rocni|na rok|rok 20\d\d)\b", t_setup):
+        out["period_days"] = 365
+    elif n := _num(r"(\d+)\s*mesic", t_setup):
+        out["period_days"] = round(n * 30.4)
+    elif n := _num(r"(\d+)\s*tyd", t_setup):
+        out["period_days"] = 7 * n
+    if y := _num(r"\b(20\d\d)\b", t_setup):
+        out["period_start"] = f"{y}-01-01"
+    if _has(t_all, ["lehk", "snadn", "jednoduch", "pro zacatecnik"]):
+        out["difficulty"] = "easy"
+    elif _has(t_all, ["tezk", "obtizn", "slozit", "zakern", "hardcore"]):
+        out["difficulty"] = "hard"
+    nm = re.search(r"[„\"']([^“\"']{2,40})[“\"']", text) or re.search(
+        r"\b(?:[Ff]irma|[Řř]etězec|[Ss]íť)\s+([A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ][\w\-]+(?:\s+(?:s\.r\.o\.|a\.s\.|[A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ][\w\-]+))*)", text)
+    if nm:
+        out["company_name"] = nm.group(1).strip()
+    return out
+
+
+def _apply_setup(setup: dict, base: Scenario) -> Scenario:
+    """Setup (z LLM nebo heuristiky) -> nový base scénář. Ořízne meze a zajistí, že baseline jde postavit."""
+    comp = base.company.model_dump()
+    for k in ("n_regions", "n_stores", "n_suppliers", "n_categories", "n_products", "n_customers"):
+        if setup.get(k) is not None:
+            comp[k] = _clamp(k, int(setup[k]))
+    if setup.get("company_name"):
+        comp["name"] = str(setup["company_name"])[:60]
+    # soudržnost: aspoň 1 prodejna na region, aspoň 2 produkty na kategorii a 2 dodavatelé na kategorii
+    comp["n_stores"] = max(comp["n_stores"], comp["n_regions"])
+    comp["n_products"] = max(comp["n_products"], 4 * comp["n_categories"])
+    comp["n_suppliers"] = max(comp["n_suppliers"], 2)
+    data = base.model_dump(mode="json")
+    data["company"] = Company(**comp).model_dump(mode="json")
+    if setup.get("period_days"):
+        data["period"]["days"] = _clamp("period_days", int(setup["period_days"]))
+    if setup.get("period_start"):
+        try:
+            data["period"]["start"] = date.fromisoformat(str(setup["period_start"])).isoformat()
+        except ValueError:
+            pass
+    if setup.get("difficulty") in ("easy", "medium", "hard"):
+        data["difficulty"] = setup["difficulty"]
+    if setup.get("seed") is not None:
+        data["seed"] = int(setup["seed"])
+    data["events"] = []
+    return Scenario.model_validate(data)
+
+
+# ======================================================================================= 3. události bez LLM
+def _month_day(t: str, sc: Scenario) -> int | None:
+    """První zmíněný měsíc v textu -> offset od začátku období (v roce období; když už byl, tak další rok)."""
+    best = None
+    for stem, m in _MONTHS:
+        hit = re.search(r"\b" + stem, t)
+        if hit and (best is None or hit.start() < best[0]):
+            best = (hit.start(), m)
+    if best is None:
+        for stem, m in (("na jar", 3), ("jaro", 3), ("v lete", 6), ("leto", 6), ("v letn", 6), ("na podzim", 9), ("podzim", 9)):
+            if re.search(r"\b" + stem, t):
+                best = (0, m)
+                break
+    if best is None:
+        return None
+    start = sc.period.start
+    d = date(start.year, best[1], 1)
+    if d < start:
+        d = date(start.year + 1, best[1], 1)
+    day = (d - start).days
+    return day if day < sc.period.days else None
+
+
+def _region_for(t: str, baseline: Baseline) -> str | None:
+    if m := re.search(r"\breg\s?(\d+)\b", t):
+        rid = f"REG{int(m.group(1))}"
+        return rid if rid in set(baseline.regions["region_id"]) else None
+    stores = baseline.stores
+    for rid, rname in zip(baseline.regions["region_id"], baseline.regions["name"]):
+        names = [rname] + list(stores.loc[stores["region_id"] == rid, "city"].unique())
+        for name in names:
+            for tok in _norm(name).replace("-", " ").split():
+                if len(tok) < 3 or tok in ("nad", "pod"):
+                    continue
+                stem = tok[:max(3, len(tok) - 2)] if len(tok) > 5 else tok[:3]
+                if re.search(r"\b" + re.escape(stem), t) or (tok == "praha" and re.search(r"\bpraz", t)):
+                    return rid
+    return None
+
+
+def _supplier_for(t: str, baseline: Baseline) -> tuple[str | None, str]:
+    if m := re.search(r"\bsup\s?(\d+)\b", t):
+        sid = f"SUP{int(m.group(1)):02d}"
+        if sid in set(baseline.suppliers["supplier_id"]):
+            return sid, f"dodavatel {sid} zadán přímo"
+    cats = dict(zip(baseline.categories["category_id"], baseline.categories["name"]))
+    for cid, cname in cats.items():
+        stems = _CAT_SYNONYMS.get(_norm(cname), [_norm(cname)[:5]])
+        if _has(t, stems):
+            sups = baseline.products.loc[baseline.products["category_id"] == cid, "supplier_id"]
+            if len(sups):
+                sid = sups.value_counts().index[0]
+                return sid, f"„{cname}“ dodává hlavně {sid}"
+    return None, ""
+
+
+def _events_heuristic(text: str, sc: Scenario, baseline: Baseline) -> Scenario:
+    events, notes, unsupported = [], ["Bez LLM: události rozpoznány jednoduchou heuristikou (klíčová slova)."], []
+    default_day = sc.period.days // 3
+    for sent in _clauses(text):
+        t = _prep(sent)
+        kinds = [k for k in ("supplier_delay", "competitor_price_war", "marketing_campaign") if _has(t, _KW[k])]
+        if _has(t, _UNSUPPORTED):
+            unsupported.append(sent)
+            continue
+        if not kinds:
+            continue
+        # "zlevnění konkurence" vyhrává nad "dodavatel" jen když není řeč o zpoždění
+        if "supplier_delay" in kinds and "competitor_price_war" in kinds and not _has(t, ["zpozd", "pozde", "nedoraz", "nestih"]):
+            kinds.remove("supplier_delay")
+        day = _month_day(t, sc)
+        if day is not None:
+            start = day
+        elif events and _has(t, ["zarove", "soucasn", "mezitim", "ve stejn", "behem", "take"]):
+            start = max(0, events[-1]["start_day"] - 7)       # "zároveň" = kolem začátku předchozí události
+            notes.append(f"„{sent[:40]}…“: probíhá zároveň s předchozí událostí, začátek den {start}.")
+        else:
+            start = default_day
+            notes.append(f"„{sent[:40]}…“: začátek neuveden, zvolen den {start}.")
+        ramp = 21 if _has(t, ["postupn", "cim dal", "pomalu", "plizive"]) else 2 if _has(t, ["nahl", "ze dne na den", "okamzit", "najednou"]) else 10
+        dur_weeks, dur_months = _num(r"(\d+)\s*tyd", t), _num(r"(\d+)\s*mesic", t)
+        duration = dur_weeks * 7 if dur_weeks else round(dur_months * 30.4) if dur_months else None
+        for kind in kinds:
+            ev = {"event_id": f"E{len(events) + 1}", "type": kind, "start_day": start, "ramp_days": ramp,
+                  "duration_days": duration, "role": "cause"}
+            if kind == "supplier_delay":
+                sid, why = _supplier_for(t, baseline)
+                if sid is None:
+                    sid = "SUP03" if "SUP03" in set(baseline.suppliers["supplier_id"]) else baseline.suppliers["supplier_id"].iloc[0]
+                    why = f"dodavatel neurčen, zvolen {sid}"
+                notes.append(why)
+                delay = _num(r"(\d+)\s*(?:dn|den|dny)", t)
+                ev["params"] = {"supplier_id": sid, "max_delay_days": min(10, delay) if delay else 6}
+            elif kind == "competitor_price_war":
+                rid = _region_for(t, baseline)
+                if rid is None:
+                    rid = "REG2" if "REG2" in set(baseline.regions["region_id"]) else baseline.regions["region_id"].iloc[0]
+                    notes.append(f"region cenové války neurčen, zvolen {rid}")
+                pct = _num(r"(\d+)\s*(?:%|procent)", t)
+                ev["params"] = {"region_id": rid, "price_cut_pct": min(30, max(3, pct)) if pct else 15}
+            else:
+                pct = _num(r"(\d+)\s*(?:%|procent)", t)
+                ev["params"] = {"traffic_uplift_pct": min(25, max(2, pct)) if pct else 8,
+                                "region_id": _region_for(t, baseline)}
+                ev["ramp_days"], ev["duration_days"] = 0, duration or 14
+                # kampaň je falešná stopa, pokud věta netvrdí, že něco způsobila
+                ev["role"] = "cause" if _has(t, ["kvuli kampan", "diky kampan", "zpusobil"]) else "decoy"
+            ev["duration_days"] = ev["duration_days"] if ev["duration_days"] is None else min(ev["duration_days"], sc.period.days - start)
+            events.append(ev)
+    data = sc.model_dump(mode="json")
+    data["events"] = events
+    nothing = _has(_prep(text), _KW["none"])
+    status = "partial"
+    if not events and not nothing:
+        status = "unsupported"
+    data["interpretation"] = {"status": status, "source_text": text, "notes": notes,
+                              "unsupported_parts": unsupported}
+    return Scenario.model_validate(data)
+
+
+# ======================================================================================= veřejné API
+def scenario_from_story(text: str, base: Scenario | None = None) -> Scenario:
+    """Pár vět -> kompletní Scenario (firma, období, obtížnost, události). Nic nespouští."""
+    base = base or Scenario(scenario_id="pribeh")
+    try:
+        setup = complete_json(_SETUP_SYSTEM, f"Popis:\n{text.strip()}", _SETUP_SCHEMA)
+        llm_ok = True
+    except LLMUnavailable:
+        setup, llm_ok = _setup_heuristic(text), False
+    sc = _apply_setup(setup, base)
+    baseline = build_baseline(sc)
+    if llm_ok:
+        from story2data.llm.interpreter import interpret     # Michal; při výpadku LLM sám spadne na vzor
+        sc = interpret(text, baseline, sc)
+        notes = [str(n) for n in setup.get("notes", [])] + list(sc.interpretation.notes)
+        sc.interpretation = sc.interpretation.model_copy(update={"notes": notes})
+    else:
+        sc = _events_heuristic(text, sc, baseline)
+    return sc
+
+
+def generate(text: str, base: Scenario | None = None, force: bool = False) -> tuple[Scenario, RunResult]:
+    """Pár vět -> scénář -> celý dataset (pipeline.run, s cache). Vrací (scenario, run_result)."""
+    from story2data.pipeline import run
+    sc = scenario_from_story(text, base)
+    if sc.interpretation.status == "unsupported":
+        raise ValueError("Z textu nejde poskládat žádnou podporovanou událost: "
+                         + "; ".join(sc.interpretation.unsupported_parts or ["nic nerozpoznáno"]))
+    return sc, run(sc, force=force)

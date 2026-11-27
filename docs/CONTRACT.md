@@ -93,6 +93,7 @@ Kontroly píše Michal, **reviewuje Vojta** (nezávislost na autorovi enginu).
 
 ```python
 from story2data.pipeline import run, list_runs              # run(scenario, force=False) -> RunResult
+from story2data.story import generate                        # generate(text) -> (Scenario, RunResult): pár vět -> celý dataset
 from story2data.llm.interpreter import interpret            # interpret(text, baseline, base=None) -> Scenario
 from story2data.data.baseline import build_baseline         # pro interpret() a selectboxy v UI
 from story2data.data.store import open_dataset              # read-only sqlite3.Connection
@@ -111,6 +112,7 @@ from story2data.evaluation.scoring import score             # SHOULD
 | GET | `/examples` | `Scenario[]` | `contracts/examples/*.json` |
 | POST | `/baseline` (body: Scenario) | `BaselineSummary` | `build_baseline` |
 | POST | `/interpret` `{text, base?}` | `Scenario` | `interpret` |
+| POST | `/story` `{text, force}` | `StoryResult` `{scenario, run}` | `story.generate` – pár vět → celý dataset |
 | POST | `/runs` `{scenario, force}` | `RunResult` | `pipeline.run` |
 | GET | `/runs` | `RunMeta[]` | `list_runs` |
 | GET | `/runs/{id}` | `{meta, scenario, checks}` | soubory runu |
