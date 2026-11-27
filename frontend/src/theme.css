@@ -558,6 +558,19 @@ body {
   scrollbar-color: var(--border-strong) transparent;
 }
 
+/* ---------- diktování ---------- */
+.dictation { display: flex; flex-direction: column; gap: 4px; }
+.dictation-message { color: var(--accent-amber); }
+.record-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent-red);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+@keyframes pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .record-dot { animation: none; } }
+
 /* ---------- Mapa dat ---------- */
 .map-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .map-layout.with-detail { grid-template-columns: minmax(0, 1fr) 260px; }

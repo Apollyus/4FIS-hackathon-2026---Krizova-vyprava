@@ -2,7 +2,7 @@
 // VITE_USE_MOCK=1 -> všechna volání jdou do src/mocks (práce bez backendu).
 import * as mocks from '../mocks/index.ts'
 import type {
-  AgentStatus, BlindRun, ChartResult, CleanupResult, DataGraph, DemoInfo, RoleInfo, SweepResult,
+  AgentStatus, BlindRun, ChartResult, CleanupResult, DataGraph, DemoInfo, RoleInfo, SpeechStatus, SweepResult, Transcript,
   AgentRun, BaselineSummary, CompareResult, CounterfactualRow, DecompRow, Findings,
   GroundTruth, GroupBy, Row, RunMeta, RunResult, Scenario, SchemaTable, StoryResult, TableInfo,
 } from './types.ts'
@@ -50,6 +50,13 @@ export const api = {
   createRun: (scenario: Scenario, force = false): Promise<RunResult> =>
     USE_MOCK ? mocks.createRun(scenario) : post('/runs', { scenario, force }),
   listRuns: (): Promise<RunMeta[]> => (USE_MOCK ? mocks.listRuns() : http('/runs')),
+  // diktování (GET /speech, POST /transcribe s nahrávkou v těle)
+  speechStatus: (): Promise<SpeechStatus> => (USE_MOCK
+    ? Promise.resolve({ available: false, reason: 'S ukázkovými daty diktování nefunguje.', model: '', device: null })
+    : http('/speech')),
+  transcribe: (audio: Blob): Promise<Transcript> => (USE_MOCK
+    ? Promise.reject(new Error('S ukázkovými daty diktování nefunguje.'))
+    : http('/transcribe', { method: 'POST', body: audio, headers: { 'Content-Type': audio.type || 'application/octet-stream' } })),
   graph: (id: string): Promise<DataGraph> => (USE_MOCK ? mocks.graph() : http(`/runs/${encodeURIComponent(id)}/graph`)),
   /** Úklid: smaže všechny běhy ze seznamu (DELETE /runs). */
   deleteRuns: (): Promise<CleanupResult> =>

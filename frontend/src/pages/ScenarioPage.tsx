@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client.ts'
 import type { RunResult, Scenario, ScenarioEvent, StoryResult } from '../api/types.ts'
+import Dictation, { joinText } from '../components/Dictation.tsx'
 import EventEditor, { Timeline } from '../components/EventEditor.tsx'
 import { ErrorNote, Loading, Note, PageHeader, Panel, Tag } from '../components/ui.tsx'
 import { COMPANY_FIELDS, EVENT_KINDS, brokenEvents, describeChanges, entityLabel, isValidDate } from '../events.ts'
@@ -144,6 +145,7 @@ export default function ScenarioPage() {
       {mode === 'quick' && <>
         <Panel icon={Sparkles} title="Co se ve firmě stalo?" subtitle="Napište velikost sítě, období a události. Co neuvedete, doplníme.">
           <Textarea aria-label="Popis firmy a událostí" autosize minRows={4} placeholder="Popište firmu (kolik prodejen, regionů, za jaké období) a co se v ní stane. Nebo klikněte na jeden z příkladů níže." value={quickText} onChange={(e) => setQuickText(e.currentTarget.value)} disabled={quickPending} />
+          <Dictation disabled={quickPending} onText={(text) => setQuickText((before) => joinText(QUICK_EXAMPLES.some((example) => example.text === before) ? '' : before, text))} />
           <div className="row">
             <span className="hint">Vyzkoušejte:</span>
             {QUICK_EXAMPLES.map((example) => (
@@ -185,6 +187,7 @@ export default function ScenarioPage() {
                 ))}
               </div>
               <Textarea aria-label="Příběh firmy" autosize minRows={3} value={story} onChange={(e) => setStory(e.currentTarget.value)} />
+              <Dictation disabled={interpret.isPending} onText={(text) => setStory((before) => joinText(examples.data.some((example) => example.interpretation.source_text === before) ? '' : before, text))} />
               <div className="row between">
                 <span className="hint">Nastaví firmu, období, obtížnost i události. Co text neuvádí, zůstane z formuláře níže.</span>
                 <Button variant="default" leftSection={<Sparkles size={14} />} loading={interpret.isPending} disabled={!story.trim() || edit.isPending} onClick={() => interpret.mutate()}>Převést na parametry</Button>
@@ -199,6 +202,7 @@ export default function ScenarioPage() {
                   value={instruction} onChange={(e) => setInstruction(e.currentTarget.value)} disabled={edit.isPending || interpret.isPending} />
                 <Button type="submit" leftSection={<Wand2 size={14} />} loading={edit.isPending} disabled={!instruction.trim() || interpret.isPending}>Upravit</Button>
               </form>
+              <Dictation disabled={edit.isPending || interpret.isPending} onText={(text) => setInstruction((before) => joinText(before, text))} />
               <div className="row">
                 <span className="hint">Zkuste:</span>
                 {EDIT_EXAMPLES.map((text) => (

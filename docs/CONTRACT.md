@@ -136,6 +136,8 @@ from story2data.evaluation.scoring import score             # SHOULD
 | GET | `/runs/{id}/compare/{other}` | `CompareResult` | `compare_runs` |
 | DELETE | `/runs` | `{deleted, failed, freed_bytes}` | úklid všech běhů (slepé zůstanou); jen z localhostu, jinak `S2D_ALLOW_DELETE=1` |
 | POST | `/runs/{id}/agent` | `AgentStatus` (202) | `agent.start` – AI agent naslepo na pozadí; jen z localhostu, jinak `S2D_ALLOW_AGENT=1`; průběh v `GET /runs/{id}/agent` (`status`) |
+| GET | `/speech` | `SpeechStatus` | `speech.status` – jestli je zapnuté diktování (`python scripts/setup_speech.py`) |
+| POST | `/transcribe` | `Transcript` | `speech.transcribe` – tělo = nahrávka (webm/mp4), přepis lokálním Whisperem, nic se neukládá |
 | GET | `/runs/{id}/graph` | `DataGraph` | `data.graph.build_graph` – uzly a vazby s tržbami pro záložku Mapa |
 | GET | `/runs/{id}/export.zip` | ZIP se všemi tabulkami jako CSV | `data.store.export_csv` |
 | GET | `/runs/{id}/agent` | `AgentRun` | agent_log.jsonl, agent_answer.json, `score` (SHOULD) |

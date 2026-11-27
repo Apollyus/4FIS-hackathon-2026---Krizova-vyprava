@@ -49,6 +49,14 @@ export interface BaselineSummary {
 
 export interface CheckResult { name: string; passed: boolean; detail: string }
 
+export interface SpeechStatus {
+  available: boolean
+  reason: string | null          // jak diktování zapnout, když dostupné není
+  model: string
+  device: 'cpu' | 'cuda' | null  // známé až po prvním přepisu
+}
+export interface Transcript { text: string; seconds: number; took: number; device: string; model: string }
+
 export interface GraphNode {
   id: string
   type: 'region' | 'store' | 'category' | 'supplier' | 'product'

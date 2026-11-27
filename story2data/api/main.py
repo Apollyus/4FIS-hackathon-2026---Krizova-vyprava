@@ -23,6 +23,7 @@ from typing import Any
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -130,6 +131,32 @@ def demo_open() -> dict:
     except NotImplementedError as exc:
         raise unavailable(exc) from exc
     return {"run_id": result.run_id, "ready": True}
+
+
+# ---------- diktování ----------
+@app.get("/api/speech")
+def speech_status() -> dict:
+    """Jestli jde diktovat (je nainstalovaná knihovna a stažený model)."""
+    from story2data import speech
+
+    return speech.status()
+
+
+@app.post("/api/transcribe")
+async def transcribe_audio(request: Request) -> dict:
+    """Tělo požadavku = nahrávka z prohlížeče (webm/mp4/…). Přepíše se lokálně, neukládá se."""
+    from story2data import speech
+
+    length = request.headers.get("content-length", "")
+    if length.isdigit() and int(length) > speech.MAX_AUDIO_BYTES:
+        raise HTTPException(413, "Nahrávka je moc velká.")
+    audio = await request.body()
+    try:
+        return await run_in_threadpool(speech.transcribe, audio)    # výpočet nesmí blokovat zbytek API
+    except speech.SpeechUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except speech.BadAudio as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @app.post("/api/baseline")

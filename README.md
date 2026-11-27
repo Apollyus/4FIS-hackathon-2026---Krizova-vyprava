@@ -62,6 +62,26 @@ npm run dev                      # http://localhost:5173 (/api se proxuje na :80
 python -m story2data.mcp_server --run runs/<run_id>                     # SHOULD
 ```
 
+### Diktování hlasem (nepovinné)
+
+Ve Scénáři jde příběh nadiktovat. Přepis běží lokálně (Whisper přes faster-whisper), zvuk nikam neodchází.
+Bez tohoto kroku aplikace funguje normálně, jen tlačítko „Diktovat“ napíše, jak diktování zapnout.
+
+```bash
+# macOS / Linux (ve venv: source .venv/bin/activate)
+python scripts/setup_speech.py
+```
+
+```powershell
+# Windows (PowerShell)
+.venv\Scripts\python.exe scripts\setup_speech.py
+```
+
+Potom restartujte backend. Model `large-v3-turbo` (asi 1,6 GB) se uloží do `models/` (není v gitu).
+S kartou NVIDIA se počítá na ní, jinak na procesoru; na Macu vždy na procesoru. Když je přepis pomalý:
+`python scripts/setup_speech.py --model small` a do `.env` `S2D_STT_MODEL=small` (rychlejší, méně přesný).
+V prohlížeči je potřeba povolit mikrofon (macOS: i v Nastavení systému → Soukromí a zabezpečení → Mikrofon).
+
 ## Struktura repa
 
 ```
