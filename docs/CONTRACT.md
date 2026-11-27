@@ -126,6 +126,9 @@ from story2data.evaluation.scoring import score             # SHOULD
 | GET | `/runs/{id}/compare/{other}` | `CompareResult` | `compare_runs` |
 | GET | `/runs/{id}/agent` | `AgentRun` | agent_log.jsonl, agent_answer.json, `score` (SHOULD) |
 | GET | `/blind` | `BlindRun[]` | slepé runy z `runs/blind/*/meta.json`, `run_id` = `blind/<id>`, `has_answer` (SHOULD) |
+| GET | `/views` | `RoleInfo[]` | `data.views.role_list` – role (Obchod, Logistika, Zákaznická péče, Vedení) a jejich grafy |
+| GET | `/runs/{id}/views/{role}` | `ChartResult[]` | `data.views.role_charts` – přednastavené grafy role i s daty (SQL nad dataset.sqlite) |
+| POST | `/runs/{id}/chart` `{question}` | `ChartResult` | `llm.charts.chart_from_text` – graf z textu (AI píše SELECT, read-only, timeout); 503 bez LLM, 422 když selže |
 
 Změna endpointu = změna `api/main.py` + `frontend/src/api/types.ts` + `client.ts` + této tabulky v jednom PR.
 `RunResult.checks` → zelené „13/13 kontrol OK“. Body zlomu v grafech **vždy z `/investigate`**, nikdy z ground truth (kromě „Odhalit pravdu“).
