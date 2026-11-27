@@ -13,4 +13,8 @@ class SupplierDelay:
     event_type = "supplier_delay"
 
     def apply(self, event: Event, day: int, intensity: float, drivers: DayDrivers, baseline: Baseline) -> None:
-        raise NotImplementedError
+        supplier = event.params["supplier_id"]
+        mask = (baseline.suppliers["supplier_id"] == supplier).to_numpy()
+        if not mask.any():
+            raise ValueError(f"event {event.event_id}: dodavatel {supplier} neexistuje")
+        drivers.lead_time_extra[mask] += intensity * event.params["max_delay_days"]
