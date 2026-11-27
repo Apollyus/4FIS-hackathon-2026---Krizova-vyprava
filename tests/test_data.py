@@ -191,14 +191,22 @@ def small():
     D, S, P = sc.period.days, len(b.stores), len(b.products)
     st, pr = b.stores["store_id"].to_numpy(), b.products["product_id"].to_numpy()
     visitors = r.poisson(b.store_base_visitors, size=(D, S))
-    sold = r.poisson(visitors[:, :, None] * b.propensity[None])
-    sold[3:9, 0, 5] = 0                                                      # výpadek v ST01
-    stock_close = np.where(sold == 0, 0, 10)
+    wanted = r.poisson(visitors[:, :, None] * b.propensity[None])
+    wanted[3, 0, 5] = 10_000                                                 # vyprodá P0006 v ST01 → výpadek
+    received = np.zeros((D, S, P), dtype=np.int64)
+    received[6, 0, 0] = 20                                                   # dodávka D000001
+    stock = (b.initial_stock * 3).astype(np.int64)                           # bez doobjednávek, ať vydrží
+    arr = {k: np.zeros((D, S, P), dtype=np.int64) for k in ("stock_open", "sold", "stock_close")}
+    for d in range(D):                                                       # konzistentní sklad den po dni
+        arr["stock_open"][d] = stock
+        arr["sold"][d] = np.minimum(wanted[d], stock + received[d])
+        stock = stock + received[d] - arr["sold"][d]
+        arr["stock_close"][d] = stock
     spd = pd.DataFrame({
         "day": np.repeat(np.arange(D), S * P), "store_id": np.tile(np.repeat(st, P), D),
-        "product_id": np.tile(pr, D * S), "demand": sold.ravel() + 1, "sold": sold.ravel(), "lost": 1,
-        "substituted_in": 0, "stock_open": stock_close.ravel() + sold.ravel(), "received": 0,
-        "stock_close": stock_close.ravel(), "unit_price": np.tile(b.products["unit_price"], D * S),
+        "product_id": np.tile(pr, D * S), "demand": wanted.ravel(), "sold": arr["sold"].ravel(), "lost": 0,
+        "substituted_in": 0, "stock_open": arr["stock_open"].ravel(), "received": received.ravel(),
+        "stock_close": arr["stock_close"].ravel(), "unit_price": np.tile(b.products["unit_price"], D * S),
     })
     spd["revenue"] = (spd["sold"] * spd["unit_price"]).round(2)
     sim = SimResult(
@@ -327,3 +335,50 @@ def test_with_real_engine(scenario, baseline):
         pytest.skip("engine zatím není v main")
     ds = build_dataset(scenario, baseline, sim)
     assert ds.tables["transaction_items"]["qty"].sum() == sim.store_product_daily["sold"].sum()
+
+
+# ---------------------------------------------------------------- validate.py
+from story2data.data.validate import run_checks  # noqa: E402
+
+
+@pytest.fixture()
+def small_db(tmp_path, small_ds):
+    write_dataset(tmp_path, small_ds)
+    return tmp_path
+
+
+def test_all_checks_pass_on_clean_data(small_db):
+    conn = open_dataset(small_db)
+    res = run_checks(conn)
+    conn.close()
+    assert len(res) == 13
+    assert all(r.passed for r in res), [(r.name, r.detail) for r in res if not r.passed]
+    assert [int(r.name.split(".")[0]) for r in res] == list(range(1, 14))
+
+
+# (číslo kontroly, SQL, které data pokazí) – každá úprava musí shodit PRÁVĚ svou kontrolu
+CORRUPTIONS = [
+    (2, "UPDATE products SET supplier_id = 'SUP99' WHERE product_id = 'P0001'"),
+    (3, "UPDATE deliveries SET delivered_date = '2026-01-01'"),
+    (4, "UPDATE inventory_daily SET stock_close = -1 WHERE date = '2026-03-02' AND store_id = 'ST01' AND product_id = 'P0001'"),
+    (7, "UPDATE transaction_items SET qty = qty + 1, line_amount = (qty + 1) * unit_price "
+        "WHERE transaction_id = 'T0000001' AND line_no = 1"),
+    (8, "UPDATE transactions SET total_amount = total_amount + 1 WHERE transaction_id = 'T0000002'"),
+    (9, "UPDATE transaction_items SET unit_price = unit_price + 1, line_amount = qty * (unit_price + 1) "
+        "WHERE transaction_id = 'T0000003' AND line_no = 1"),
+    (10, "UPDATE store_visits_daily SET visitors = 1 WHERE date = '2026-03-03' AND store_id = 'ST02'"),
+    (11, "UPDATE complaints SET date = '2025-12-31' WHERE complaint_id = 'CPL000001'"),
+    (12, "UPDATE complaints SET reason = 'weather' WHERE complaint_id = 'CPL000002'"),
+]
+
+
+@pytest.mark.parametrize("check_no,sql", CORRUPTIONS, ids=[str(c[0]) for c in CORRUPTIONS])
+def test_check_detects_corruption(small_db, check_no, sql):
+    w = open_dataset(small_db, read_only=False)
+    with w:
+        assert w.execute(sql).rowcount >= 1, "úprava nic nezměnila – test je špatně"
+    w.close()
+    conn = open_dataset(small_db)
+    failed = {int(r.name.split(".")[0]) for r in run_checks(conn) if not r.passed}
+    conn.close()
+    assert check_no in failed, f"kontrola {check_no} chybu nechytila"
