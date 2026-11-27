@@ -1,7 +1,7 @@
 // Scénář – Text příběhu → AI interpretace (status) → editovatelné parametry + časová osa → Generovat.  Vlastník: David.  Zadání: docs/tasks/03_david_ui.md
 import { Alert, Badge, Button, Card, Group, Loader, NumberInput, Select, Slider, Stack, Text, TextInput, Textarea, Title } from '@mantine/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ChangeEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client.ts'
 import type { Scenario, ScenarioEvent } from '../api/types.ts'
@@ -13,6 +13,7 @@ export default function ScenarioPage() {
   const examples = useQuery({ queryKey: ['examples'], queryFn: api.examples })
   const queryClient=useQueryClient()
   const [scenario, setScenario] = useState<Scenario | null>(null)
+  const [dateDrafts, setDateDrafts] = useState<Record<string, string>>({})
   const [story, setStory] = useState('Od března dodavatel SUP03 dodává se zpožděním a v kategoriích CAT01 a CAT02 dochází zboží.')
   const baseline = useQuery({ queryKey: ['baseline', scenario?.seed, scenario?.company], queryFn: () => api.baseline(scenario!), enabled: !!scenario })
   const interpret = useMutation({ mutationFn: () => api.interpret(story, scenario ?? undefined), onSuccess: setScenario })
@@ -25,8 +26,16 @@ export default function ScenarioPage() {
   if (!examples.data || !scenario) return <Stack><Title order={2}>Scénář</Title><Loader aria-label="Načítám scénáře" /></Stack>
   const statusColor = scenario.interpretation.status === 'supported' ? 'green' : scenario.interpretation.status === 'partial' ? 'orange' : 'red'
   const statusLabel = scenario.interpretation.status === 'supported' ? 'podporováno' : scenario.interpretation.status === 'partial' ? 'částečně' : 'nepodporováno'
-  const dayDate = (day:number) => new Date(Date.parse(`${scenario.period.start}T00:00:00Z`) + day*86400000).toISOString().slice(0,10)
-  const dateDay = (date:string) => { const parsed=Date.parse(`${date}T00:00:00Z`);return date&&Number.isFinite(parsed)?Math.max(0,Math.round((parsed-Date.parse(`${scenario.period.start}T00:00:00Z`))/86400000)):0 }
+  const periodStart = Date.parse(`${scenario.period.start}T00:00:00Z`)
+  const dayDate = (day:number) => Number.isFinite(periodStart) ? new Date(periodStart + day*86400000).toISOString().slice(0,10) : ''
+  // začátek události jako offset dne, oříznutý do období (scénář vyžaduje 0 <= start_day < days)
+  const dateDay = (date:string) => Math.min(scenario.period.days-1, Math.max(0, Math.round((Date.parse(`${date}T00:00:00Z`)-periodStart)/86400000)))
+  const dateInput = (key:string, committed:string, commit:(value:string)=>void) => ({
+    value: dateDrafts[key] ?? committed,
+    onChange: (e: ChangeEvent<HTMLInputElement>) => { const v=e.currentTarget.value; setDateDrafts(d=>({...d,[key]:v})); if(isValidDate(v)) commit(v) },
+    onBlur: () => setDateDrafts(d=>{ const next={...d}; delete next[key]; return next }),
+    error: dateDrafts[key]!==undefined && !isValidDate(dateDrafts[key]) ? 'Zadejte platné datum (rok 2000–2100)' : undefined,
+  })
   return (
     <Stack>
       <Title order={2}>Scénář</Title>
@@ -42,7 +51,7 @@ export default function ScenarioPage() {
       </Alert>
       <Card withBorder><Stack>
         <Title order={3}>Parametry běhu</Title>
-        <Group grow><TextInput label="Firma" value={scenario.company.name} onChange={(e)=>update(s=>({...s,company:{...s.company,name:e.currentTarget.value}}))}/><TextInput label="Začátek období" type="date" value={scenario.period.start} onChange={(e)=>update(s=>({...s,period:{...s.period,start:e.currentTarget.value}}))}/><NumberInput label="Délka období (dny)" min={28} max={730} value={scenario.period.days} onChange={(v)=>update(s=>({...s,period:{...s.period,days:Number(v)||180}}))}/></Group>
+        <Group grow><TextInput label="Firma" value={scenario.company.name} onChange={(e)=>update(s=>({...s,company:{...s.company,name:e.currentTarget.value}}))}/><TextInput label="Začátek období" type="date" {...dateInput('period', scenario.period.start, v=>update(s=>({...s,period:{...s.period,start:v}})))}/><NumberInput label="Délka období (dny)" min={28} max={730} value={scenario.period.days} onChange={(v)=>update(s=>({...s,period:{...s.period,days:Number(v)||180}}))}/></Group>
         <Group grow><Select label="Obtížnost" data={['easy','medium','hard']} value={scenario.difficulty} onChange={(v)=>v&&update(s=>({...s,difficulty:v as Scenario['difficulty']}))}/><NumberInput label="Seed" value={scenario.seed} onChange={(v)=>update(s=>({...s,seed:Number(v)||0}))}/></Group>
       </Stack></Card>
       <Group justify="space-between"><Title order={3}>Události</Title><Button variant="light" onClick={addEvent}>Přidat událost</Button></Group>
@@ -58,7 +67,7 @@ export default function ScenarioPage() {
           <Group justify="space-between"><Text fw={700}>{event.event_id}</Text><Button color="red" variant="subtle" onClick={()=>update(s=>({...s,events:s.events.filter((_,i)=>i!==index)}))}>Odebrat</Button></Group>
           <Group grow><Select label="Typ události" data={[{value:'supplier_delay',label:'Zpoždění dodavatele'},{value:'competitor_price_war',label:'Cenová válka'},{value:'marketing_campaign',label:'Marketingová kampaň'}]} value={event.type} onChange={(v)=>v&&updateEvent(index,e=>({...e,type:v as ScenarioEvent['type'],params:(v==='supplier_delay'?{supplier_id:'SUP03',max_delay_days:6}:v==='competitor_price_war'?{region_id:'REG2',price_cut_pct:15}:{traffic_uplift_pct:12,region_id:null}) as ScenarioEvent['params']}))}/>
             <Select label="Entita" data={entities ?? []} value={event.params[entityKey]==null&&event.type==='marketing_campaign'?ALL:String(event.params[entityKey] ?? '')} onChange={(v)=>v&&updateEvent(index,e=>({...e,params:{...e.params,[entityKey]:v===ALL?null:v}}))}/>
-            <TextInput label="Začátek" type="date" value={dayDate(event.start_day)} onChange={(e)=>updateEvent(index,x=>({...x,start_day:dateDay(e.currentTarget.value)}))}/></Group>
+            <TextInput label="Začátek" type="date" {...dateInput(`event-${event.event_id}`, dayDate(event.start_day), v=>updateEvent(index,x=>({...x,start_day:dateDay(v)})))}/></Group>
           <Group grow><NumberInput label="Náběh (dny)" min={0} value={event.ramp_days} onChange={(v)=>updateEvent(index,e=>({...e,ramp_days:Number(v)||0}))}/><NumberInput label="Trvání (dny, 0 = do konce)" min={0} value={event.duration_days ?? 0} onChange={(v)=>updateEvent(index,e=>({...e,duration_days:Number(v)>0?Number(v):null}))}/><Text fw={600}>{param}: {currentValue}</Text></Group>
           <Slider label="Síla události" min={0} max={event.type==='supplier_delay'?14:40} value={currentValue} onChange={(v)=>updateEvent(index,e=>({...e,params:{...e.params,[param]:v}}))}/>
           <Select label="Role" data={[{value:'cause',label:'Příčina'},{value:'decoy',label:'Falešná stopa'}]} value={event.role} onChange={(v)=>v&&updateEvent(index,e=>({...e,role:v as ScenarioEvent['role']}))}/>
@@ -70,4 +79,11 @@ export default function ScenarioPage() {
       {create.data && <Text size="sm">Běh: {create.data.run_id} · {Object.entries(create.data.timings).map(([k,v])=>`${k} ${v.toFixed(2)} s`).join(' · ')}</Text>}
     </Stack>
   )
+}
+
+// Platné datum z <input type="date">: celé YYYY-MM-DD a rozumný rok (při psaní roku chodí i "0002-01-01").
+function isValidDate(v: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false
+  const year = Number(v.slice(0, 4))
+  return year >= 2000 && year <= 2100 && Number.isFinite(Date.parse(`${v}T00:00:00Z`))
 }
