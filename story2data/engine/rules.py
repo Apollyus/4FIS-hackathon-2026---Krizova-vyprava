@@ -37,6 +37,7 @@ QUALITY_COMPLAINT_BASE = 0.0008
 SERVICE_COMPLAINT_BASE = 0.0012
 
 MAX_POISSON_STEPS = 10_000
+POISSON_STEPS_PER_COMPACT = 8
 
 
 def poisson_from_uniform(lam: np.ndarray, u: np.ndarray) -> np.ndarray:
@@ -58,16 +59,21 @@ def poisson_from_uniform(lam: np.ndarray, u: np.ndarray) -> np.ndarray:
     l, v = lam.ravel()[idx], np.asarray(u).ravel()[idx]
     term = np.exp(-l)
     cdf = term.copy()
+    count = np.zeros(len(idx), dtype=np.int64)
     flat = out.ravel()
     k = 0
-    active = v > cdf
-    while active.any() and k < MAX_POISSON_STEPS:
-        idx, l, v, term, cdf = idx[active], l[active], v[active], term[active], cdf[active]
-        k += 1
-        term = term * l / k
-        cdf = cdf + term
-        flat[idx] = k
+    while len(idx) and k < MAX_POISSON_STEPS:
+        # hotové prvky se vyřazují jen jednou za pár kroků – kopírování polí je dražší než kroky navíc
+        for _ in range(POISSON_STEPS_PER_COMPACT):
+            above = v > cdf                 # jakmile cdf překročí u, prvek už se nezvýší
+            count += above
+            k += 1
+            term *= l
+            term /= k
+            cdf += term
+        flat[idx] = count
         active = (v > cdf) & ((term > 0) | (k < l))
+        idx, l, v, term, cdf, count = (a[active] for a in (idx, l, v, term, cdf, count))
     return flat.reshape(lam.shape)
 
 
