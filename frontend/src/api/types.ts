@@ -51,6 +51,10 @@ export interface RunResult {
   timings: Record<string, number>
 }
 
+export interface BlindRun extends RunMeta {
+  has_answer: boolean            // agent už odpověděl (agent_answer.json existuje)
+}
+
 export interface RunMeta {
   run_id: string
   scenario_id: string

@@ -22,8 +22,9 @@ export default function ScenarioPage() {
   const addEvent = () => update((s) => ({ ...s, events: [...s.events, { event_id:`E${s.events.length+1}`, type:'supplier_delay', role:'cause', start_day:59, ramp_days:7, duration_days:null, params:{supplier_id:'SUP03',max_delay_days:6} }] }))
   const updateEvent = (index: number, change: (event: ScenarioEvent) => ScenarioEvent) => update((s) => ({ ...s, events:s.events.map((event,i)=>i===index?change(event):event) }))
   if (examples.isError) return <Alert color="red" title="Scénáře se nepodařilo načíst">{examples.error.message}</Alert>
-  if (examples.isLoading || !scenario) return <Stack><Title order={2}>Scénář</Title><Loader aria-label="Načítám scénáře" /></Stack>
+  if (!examples.data || !scenario) return <Stack><Title order={2}>Scénář</Title><Loader aria-label="Načítám scénáře" /></Stack>
   const statusColor = scenario.interpretation.status === 'supported' ? 'green' : scenario.interpretation.status === 'partial' ? 'orange' : 'red'
+  const statusLabel = scenario.interpretation.status === 'supported' ? 'podporováno' : scenario.interpretation.status === 'partial' ? 'částečně' : 'nepodporováno'
   const dayDate = (day:number) => new Date(Date.parse(`${scenario.period.start}T00:00:00Z`) + day*86400000).toISOString().slice(0,10)
   const dateDay = (date:string) => { const parsed=Date.parse(`${date}T00:00:00Z`);return date&&Number.isFinite(parsed)?Math.max(0,Math.round((parsed-Date.parse(`${scenario.period.start}T00:00:00Z`))/86400000)):0 }
   return (
@@ -36,7 +37,7 @@ export default function ScenarioPage() {
         <Button mt="xl" loading={interpret.isPending} onClick={()=>interpret.mutate()}>Interpretovat</Button>
       </Group>
       {interpret.isError && <Alert color="red">{interpret.error.message}</Alert>}
-      <Alert color={statusColor} title={<Group gap="xs">Interpretace <Badge color={statusColor}>{scenario.interpretation.status}</Badge></Group>}>
+      <Alert color={statusColor} title={<Group gap="xs">Interpretace <Badge color={statusColor}>{statusLabel}</Badge></Group>}>
         {scenario.interpretation.notes.join(' ') || 'Interpretace připravena.'}{scenario.interpretation.unsupported_parts.length>0 && <Text mt="xs">Nepodporované části: {scenario.interpretation.unsupported_parts.join(', ')}</Text>}
       </Alert>
       <Card withBorder><Stack>
@@ -49,13 +50,14 @@ export default function ScenarioPage() {
       {scenario.events.map((event,index)=>{
         const param = event.type==='supplier_delay' ? 'max_delay_days' : event.type==='competitor_price_war' ? 'price_cut_pct' : 'traffic_uplift_pct'
         const entityKey = event.type==='supplier_delay'?'supplier_id':event.type==='competitor_price_war'?'region_id':'region_id'
-        const entities = event.type==='supplier_delay' ? baseline.data?.suppliers.map(x=>({value:x.supplier_id,label:x.name})) : baseline.data?.regions.map(x=>({value:x.region_id,label:x.name}))
+        const ALL='__all__'
+        const entities = event.type==='supplier_delay' ? baseline.data?.suppliers.map(x=>({value:x.supplier_id,label:`${x.supplier_id} · ${x.name}`})) : [...(event.type==='marketing_campaign'?[{value:ALL,label:'Celá síť'}]:[]),...(baseline.data?.regions.map(x=>({value:x.region_id,label:`${x.region_id} · ${x.name}`}))??[])]
         const currentValue = Number(event.params[param] ?? 6)
         const eventEnd = Math.min(100,((event.start_day+(event.duration_days ?? scenario.period.days))/scenario.period.days)*100)
         return <Card withBorder key={event.event_id}><Stack>
           <Group justify="space-between"><Text fw={700}>{event.event_id}</Text><Button color="red" variant="subtle" onClick={()=>update(s=>({...s,events:s.events.filter((_,i)=>i!==index)}))}>Odebrat</Button></Group>
-          <Group grow><Select label="Typ události" data={[{value:'supplier_delay',label:'Zpoždění dodavatele'},{value:'competitor_price_war',label:'Cenová válka'},{value:'marketing_campaign',label:'Marketingová kampaň'}]} value={event.type} onChange={(v)=>v&&updateEvent(index,e=>({...e,type:v as ScenarioEvent['type'],params:v==='supplier_delay'?{supplier_id:'SUP03',max_delay_days:6}:v==='competitor_price_war'?{region_id:'REG2',price_cut_pct:15}:{traffic_uplift_pct:12}}))}/>
-            <Select label="Entita" data={entities ?? []} value={String(event.params[entityKey] ?? '')} onChange={(v)=>v&&updateEvent(index,e=>({...e,params:{...e.params,[entityKey]:v}}))}/>
+          <Group grow><Select label="Typ události" data={[{value:'supplier_delay',label:'Zpoždění dodavatele'},{value:'competitor_price_war',label:'Cenová válka'},{value:'marketing_campaign',label:'Marketingová kampaň'}]} value={event.type} onChange={(v)=>v&&updateEvent(index,e=>({...e,type:v as ScenarioEvent['type'],params:(v==='supplier_delay'?{supplier_id:'SUP03',max_delay_days:6}:v==='competitor_price_war'?{region_id:'REG2',price_cut_pct:15}:{traffic_uplift_pct:12,region_id:null}) as ScenarioEvent['params']}))}/>
+            <Select label="Entita" data={entities ?? []} value={event.params[entityKey]==null&&event.type==='marketing_campaign'?ALL:String(event.params[entityKey] ?? '')} onChange={(v)=>v&&updateEvent(index,e=>({...e,params:{...e.params,[entityKey]:v===ALL?null:v}}))}/>
             <TextInput label="Začátek" type="date" value={dayDate(event.start_day)} onChange={(e)=>updateEvent(index,x=>({...x,start_day:dateDay(e.currentTarget.value)}))}/></Group>
           <Group grow><NumberInput label="Náběh (dny)" min={0} value={event.ramp_days} onChange={(v)=>updateEvent(index,e=>({...e,ramp_days:Number(v)||0}))}/><NumberInput label="Trvání (dny, 0 = do konce)" min={0} value={event.duration_days ?? 0} onChange={(v)=>updateEvent(index,e=>({...e,duration_days:Number(v)>0?Number(v):null}))}/><Text fw={600}>{param}: {currentValue}</Text></Group>
           <Slider label="Síla události" min={0} max={event.type==='supplier_delay'?14:40} value={currentValue} onChange={(v)=>updateEvent(index,e=>({...e,params:{...e.params,[param]:v}}))}/>

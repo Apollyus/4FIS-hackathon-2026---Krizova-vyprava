@@ -123,6 +123,7 @@ from story2data.evaluation.scoring import score             # SHOULD
 | GET | `/runs/{id}/counterfactual?by` | `CounterfactualRow[]` | `counterfactual_series` |
 | GET | `/runs/{id}/compare/{other}` | `CompareResult` | `compare_runs` |
 | GET | `/runs/{id}/agent` | `AgentRun` | agent_log.jsonl, agent_answer.json, `score` (SHOULD) |
+| GET | `/blind` | `BlindRun[]` | slepé runy z `runs/blind/*/meta.json`, `run_id` = `blind/<id>`, `has_answer` (SHOULD) |
 
 Změna endpointu = změna `api/main.py` + `frontend/src/api/types.ts` + `client.ts` + této tabulky v jednom PR.
 `RunResult.checks` → zelené „13/13 kontrol OK“. Body zlomu v grafech **vždy z `/investigate`**, nikdy z ground truth (kromě „Odhalit pravdu“).

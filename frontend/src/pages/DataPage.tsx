@@ -25,10 +25,18 @@ export default function DataPage() {
   const rows = useQuery({queryKey:['tableRows',runId,selected,page],queryFn:()=>api.tableRows(runId,selected,25,(page-1)*25),enabled:!!runId})
   const nodes = useMemo<Node<TableNodeData>[]>(()=>{
     if(!schema.data)return []
-    const entries=Object.entries(schema.data)
+    // sloupce podle vrstvy (číselníky | kmenová | události | odvozené); max 3 tabulky pod sebou,
+    // jinak by vrstva událostí byla vysoký sloupec a fitView by diagram zmenšil k nečitelnosti
+    const ROWS=3, COL_W=260, ROW_H=215
     const layers: SchemaTable['layer'][]=['dim','master','event','derived']
-    const seen: Record<string,number>={}
-    return entries.map(([name,spec])=>{const layerIndex=layers.indexOf(spec.layer);const row=seen[spec.layer]??0;seen[spec.layer]=row+1;return {id:name,type:'table',position:{x:layerIndex*290,y:row*185},data:{title:name,spec},style:{background:layerColor[spec.layer],border:`1px solid #ced4da`,borderRadius:8,width:230}}})
+    const byLayer=layers.map(layer=>Object.entries(schema.data!).filter(([,spec])=>spec.layer===layer))
+    const out: Node<TableNodeData>[]=[]
+    let col=0
+    byLayer.forEach(tablesInLayer=>{
+      tablesInLayer.forEach(([name,spec],i)=>out.push({id:name,type:'table',position:{x:(col+Math.floor(i/ROWS))*COL_W,y:(i%ROWS)*ROW_H},data:{title:name,spec},style:{background:layerColor[spec.layer],border:`1px solid #ced4da`,borderRadius:8,width:230}}))
+      col+=Math.max(1,Math.ceil(tablesInLayer.length/ROWS))+0.3
+    })
+    return out
   },[schema.data])
   const edges = useMemo<Edge[]>(()=>schema.data?Object.entries(schema.data).flatMap(([table,spec])=>Object.entries(spec.fks).map(([column,ref])=>({id:`${table}-${column}`,source:table,target:ref.split('.')[0],label:column,animated:false,style:{stroke:'#868e96'}}))):[],[schema.data])
   const downloadCsv = async () => {
@@ -45,7 +53,7 @@ export default function DataPage() {
   return (
     <Stack>
       <Title order={2}>Data</Title>
-      {!runId ? <Alert color="yellow">Nejprve vyberte nebo vytvořte běh.</Alert> : run.isLoading ? <Loader/> : run.isError ? <Alert color="red">{run.error.message}</Alert> : <>
+      {!runId ? <Alert color="yellow">Nejprve vyberte nebo vytvořte běh.</Alert> : run.isError ? <Alert color="red">{run.error.message}</Alert> : !run.data ? <Loader/> : <>
         <Alert color={passed===13&&run.data.checks.length===13?'green':'orange'} title={<Group><Badge color={passed===13&&run.data.checks.length===13?'green':'orange'} size="lg">{passed}/{run.data.checks.length} kontrol</Badge><Text>kontroly konzistence</Text></Group>}>
           {run.data.checks.length===13&&passed===13?'Všech 13 kontrol konzistence je v pořádku.':'Ne všechny kontroly prošly; výsledky zobrazuje seznam níže.'}
         </Alert>
@@ -54,9 +62,9 @@ export default function DataPage() {
         <Group gap="md">{(['dim','master','event','derived'] as const).map(layer=><Badge key={layer} style={{background:layerColor[layer],color:'#212529'}}>{layerLabel[layer]}</Badge>)}</Group>
         <Card withBorder h={560} p={0}><ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView minZoom={0.25} onNodeClick={(_,node)=>{setSelected(node.id);setPage(1)}}><Background/><Controls/></ReactFlow></Card>
         <Title order={3}>Tabulky</Title>
-        {tables.isLoading?<Loader/>:tables.isError?<Alert color="red">{tables.error.message}</Alert>:<Table.ScrollContainer minWidth={520}><Table striped highlightOnHover><Table.Thead><Table.Tr><Table.Th>Tabulka</Table.Th><Table.Th>Vrstva</Table.Th><Table.Th>Řádků</Table.Th><Table.Th/></Table.Tr></Table.Thead><Table.Tbody>{tables.data.map(table=><Table.Tr key={table.name} onClick={()=>{setSelected(table.name);setPage(1)}} style={{cursor:'pointer'}}><Table.Td>{table.name}</Table.Td><Table.Td>{layerLabel[table.layer]}</Table.Td><Table.Td>{table.rows.toLocaleString('cs-CZ')}</Table.Td><Table.Td><Button size="xs" variant="light" onClick={(e)=>{e.stopPropagation();setSelected(table.name);setPage(1)}}>Náhled</Button></Table.Td></Table.Tr>)}</Table.Tbody></Table></Table.ScrollContainer>}
+        {tables.isError?<Alert color="red">{tables.error.message}</Alert>:!tables.data?<Loader/>:<Table.ScrollContainer minWidth={520}><Table striped highlightOnHover><Table.Thead><Table.Tr><Table.Th>Tabulka</Table.Th><Table.Th>Vrstva</Table.Th><Table.Th>Řádků</Table.Th><Table.Th/></Table.Tr></Table.Thead><Table.Tbody>{tables.data.map(table=><Table.Tr key={table.name} onClick={()=>{setSelected(table.name);setPage(1)}} style={{cursor:'pointer'}}><Table.Td>{table.name}</Table.Td><Table.Td>{layerLabel[table.layer]}</Table.Td><Table.Td>{table.rows.toLocaleString('cs-CZ')}</Table.Td><Table.Td><Button size="xs" variant="light" onClick={(e)=>{e.stopPropagation();setSelected(table.name);setPage(1)}}>Náhled</Button></Table.Td></Table.Tr>)}</Table.Tbody></Table></Table.ScrollContainer>}
         <Card withBorder><Stack><Group justify="space-between"><Title order={4}>Náhled: {selected}</Title><Button variant="light" onClick={()=>void downloadCsv()}>Stáhnout CSV</Button></Group>
-          {rows.isLoading?<Loader/>:rows.isError?<Alert color="red">{rows.error.message}</Alert>:rows.data.length===0?<Text c="dimmed">Tabulka neobsahuje řádky.</Text>:<Table.ScrollContainer minWidth={500}><Table striped><Table.Thead><Table.Tr>{Object.keys(rows.data[0]).map(key=><Table.Th key={key}>{key}</Table.Th>)}</Table.Tr></Table.Thead><Table.Tbody>{rows.data.map((row,i)=><Table.Tr key={i}>{Object.values(row).map((value,j)=><Table.Td key={j}>{String(value??'')}</Table.Td>)}</Table.Tr>)}</Table.Tbody></Table></Table.ScrollContainer>}
+          {rows.isError?<Alert color="red">{rows.error.message}</Alert>:!rows.data?<Loader/>:rows.data.length===0?<Text c="dimmed">Tabulka neobsahuje řádky.</Text>:<Table.ScrollContainer minWidth={500}><Table striped><Table.Thead><Table.Tr>{Object.keys(rows.data[0]).map(key=><Table.Th key={key}>{key}</Table.Th>)}</Table.Tr></Table.Thead><Table.Tbody>{rows.data.map((row,i)=><Table.Tr key={i}>{Object.values(row).map((value,j)=><Table.Td key={j}>{String(value??'')}</Table.Td>)}</Table.Tr>)}</Table.Tbody></Table></Table.ScrollContainer>}
           <Group justify="space-between"><Select label="Tabulka" value={selected} onChange={(v)=>{if(v){setSelected(v);setPage(1)}}} data={(tables.data??[]).map(t=>({value:t.name,label:t.name}))}/><Pagination total={Math.max(1,Math.ceil((tables.data?.find(t=>t.name===selected)?.rows??0)/25))} value={page} onChange={setPage}/></Group>
         </Stack></Card>
       </>}

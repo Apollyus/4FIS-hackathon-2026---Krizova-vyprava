@@ -148,6 +148,21 @@ def create_run(body: RunIn) -> dict:
         raise unavailable(exc) from exc
 
 
+@app.get("/api/blind")
+def blind_runs() -> list[dict]:
+    """Slepé runy pro test agenta (scripts/make_blind_set.py -> runs/blind/). run_id = "blind/<id>"."""
+    out = []
+    for meta_path in sorted((config.RUNS_DIR / "blind").glob("*/meta.json")):
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        meta["run_id"] = f"blind/{meta_path.parent.name}"
+        meta["has_answer"] = (meta_path.parent / "agent_answer.json").exists()
+        out.append(meta)
+    return sorted(out, key=lambda m: m.get("scenario_id", ""))
+
+
 @app.get("/api/runs")
 def list_runs() -> list[dict]:
     from story2data.pipeline import list_runs as list_pipeline_runs
@@ -236,7 +251,7 @@ def investigate(run_id: str) -> dict:
         connection.close()
 
 
-@app.get("/api/runs/{run_id}/truth")
+@app.get("/api/runs/{run_id:path}/truth")          # :path – i slepé runy "blind/B1-…"
 def truth(run_id: str) -> dict:
     directory = run_dir(run_id)
     return read_json(directory / config.TRUTH_SUBDIR / "ground_truth.json", "Ground truth")
@@ -276,7 +291,7 @@ def compare(run_id: str, other_id: str) -> dict:
         second.close()
 
 
-@app.get("/api/runs/{run_id}/agent")
+@app.get("/api/runs/{run_id:path}/agent")          # :path – i slepé runy "blind/B1-…"
 def agent(run_id: str) -> dict:
     directory = run_dir(run_id)
     log_path, answer_path = directory / "agent_log.jsonl", directory / "agent_answer.json"
