@@ -116,7 +116,7 @@ _SETUP_SCHEMA = {
            ("n_regions", "n_stores", "n_suppliers", "n_categories", "n_products", "n_customers", "period_days", "seed")},
         "company_name": {"type": ["string", "null"]},
         "period_start": {"type": ["string", "null"], "description": "YYYY-MM-DD"},
-        "difficulty": {"type": ["string", "null"], "enum": ["easy", "medium", "hard", None]},
+        "difficulty": {"anyOf": [{"type": "string", "enum": ["easy", "medium", "hard"]}, {"type": "null"}]},
         "notes": {"type": "array", "items": {"type": "string"}},
     },
     "required": ["n_regions", "n_stores", "n_suppliers", "n_categories", "n_products", "n_customers",
