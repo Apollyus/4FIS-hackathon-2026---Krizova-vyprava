@@ -61,6 +61,10 @@ export interface RunMeta {
   row_counts: Record<string, number>
 }
 
+export interface BlindRun extends RunMeta {
+  has_answer: boolean
+}
+
 export interface SchemaTable {
   layer: 'dim' | 'master' | 'event' | 'derived'
   priority: 'MUST' | 'SHOULD'

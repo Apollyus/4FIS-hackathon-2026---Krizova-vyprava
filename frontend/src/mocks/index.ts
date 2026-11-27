@@ -1,6 +1,6 @@
 // Deterministické demo odpovědi odpovídající REST typům. Vlastník: David.
 import type {
-  AgentRun, BaselineSummary, CompareResult, CounterfactualRow, DecompRow, Findings,
+  AgentRun, BaselineSummary, BlindRun, CompareResult, CounterfactualRow, DecompRow, Findings,
   GroundTruth, Row, RunMeta, RunResult, Scenario, SchemaTable, TableInfo,
 } from '../api/types.ts'
 
@@ -72,13 +72,57 @@ const NONE_META=meta(NONE_ID,'no_event',42)
 const generatedRuns=new Map<string,{meta:RunMeta;scenario:Scenario}>()
 export const createRun = (scenario?: Scenario) => { const event=scenario?.events.find(e=>e.type==='supplier_delay'); const id=!scenario?.events.length?NONE_ID:scenario?.events.some(e=>e.type==='competitor_price_war') ? PRICE_ID : event&&Number(event.params.max_delay_days)<=2 ? LAB_ID : `supplier_delay-s${scenario?.seed ?? 42}-mock`; activeRun=id; if(scenario)generatedRuns.set(id,{meta:meta(id,scenario.scenario_id,scenario.seed),scenario:structuredClone(scenario)}); return delay<RunResult>({run_id:id,checks:checksResult(),timings:{baseline:.1,sim:.8,total:1.4}}) }
 export const listRuns = () => delay<RunMeta[]>([BASE_META,PRICE_META,LAB_META,NONE_META,...[...generatedRuns.values()].map(value=>value.meta)])
+export const blind = () => delay<BlindRun[]>(['B1','B2','B3','B4'].map(id=>({...meta(id,id,2026),has_answer:true})))
 export const run = (id = activeRun) => delay(generatedRuns.has(id)?{...generatedRuns.get(id)!,checks:checksResult()}:{meta:id===PRICE_ID?PRICE_META:id===LAB_ID?LAB_META:id===NONE_ID?NONE_META:BASE_META,scenario:id===PRICE_ID?EXAMPLES[1]:id===LAB_ID?{...structuredClone(EXAMPLES[0]),events:EXAMPLES[0].events.map(e=>({...e,params:{...e.params,max_delay_days:2}}))}:id===NONE_ID?EXAMPLES[2]:EXAMPLES[0],checks:checksResult()})
 export const schema = () => delay<Record<string,SchemaTable>>(schemaData)
 export const tables = () => delay<TableInfo[]>(Object.entries(schemaData).map(([name,s])=>({name,layer:s.layer,rows:tableRowsData(name).length})))
 export const tableRows = (_id?:string,name='inventory_daily',limit=100,offset=0) => delay<Row[]>(tableRowsData(name).slice(offset,offset+limit))
 export const decompose = (id?:string,by='category') => delay<DecompRow[]>(decompRows(id,by))
 export const investigate = (id?:string) => delay<Findings>(isNoEvent(id)?{symptom:null,localized:[],mechanisms:[],hypotheses:[{cause:'none',entity:null,support:['Nebyl zjištěn statisticky významný bod zlomu.'],against:[],score:.84}],series:{}}:isPriceRun(id)?{...finding,symptom:{...finding.symptom!,group:'REG2',magnitude_pct:-12},localized:[{metric:'visitors',group:'REG2',date:'2026-03-02',direction:'down',magnitude_pct:-18,score:.88}],mechanisms:[{metric:'competitor_price_index',group:'REG2',date:'2026-03-02',direction:'down',magnitude_pct:-16,score:.9}],hypotheses:[{cause:'competitor_price_war',entity:'REG2',support:['Návštěvnost v REG2 po březnu klesá.','Index cen konkurence se snížil.'],against:['Pokles cenové konkurence nezasahuje ostatní regiony.'],score:.9},{cause:'supplier_delay',entity:'SUP03',support:['Dodávky se zpozdily.'],against:['Dostupnost zásob zůstává stabilní.'],score:.18}],series:{...SERIES,'availability|CAT01':weeks.map(w=>({date:w.date,value:94}))}}:finding)
-export const truth = (id?:string) => delay<GroundTruth>(id==='B3'||id===NONE_ID?{events:[],propagation:[],counterfactual:{impact_pct:0}}:isPriceRun(id)?{events:[{event_id:'E1',type:'competitor_price_war',role:'cause',start_day:59,start_date:'2026-03-01',params:{region_id:'REG2',price_cut_pct:15}}],propagation:[{region_id:'REG2'}],counterfactual:{impact_pct:-12.1}}:{events:[{event_id:'E1',type:'supplier_delay',role:'cause',start_day:59,start_date:'2026-03-01',params:{supplier_id:'SUP03',max_delay_days:6}}],propagation:[{category_id:'CAT01'},{category_id:'CAT02'}],counterfactual:{impact_pct:-13.8}})
+export const truth = (id?: string) => {
+  const decoy = { event_id: 'E2', type: 'marketing_campaign', role: 'decoy', start_date: '2026-02-22', params: { region_id: 'REG2', traffic_uplift_pct: 8 } }
+  if (id === 'B3' || id === NONE_ID) return delay<GroundTruth>({ events: [decoy], propagation: [], counterfactual: { impact_pct: 0 } })
+  if (isPriceRun(id)) return delay<GroundTruth>({
+    events: [{ event_id: 'E1', type: 'competitor_price_war', role: 'cause', start_day: 59, start_date: '2026-03-01', params: { region_id: 'REG2', price_cut_pct: 15 } }, decoy],
+    propagation: [{ region_id: 'REG2' }], counterfactual: { impact_pct: -12.1 },
+  })
+  return delay<GroundTruth>({
+    events: [{ event_id: 'E1', type: 'supplier_delay', role: 'cause', start_day: 59, start_date: '2026-03-01', params: { supplier_id: 'SUP03', max_delay_days: 6 }, affected_categories: ['CAT01', 'CAT02'] }, decoy],
+    propagation: [{ category_id: 'CAT01' }, { category_id: 'CAT02' }], counterfactual: { impact_pct: -13.8 },
+  })
+}
 export const counterfactual = (id?:string) => delay<CounterfactualRow[]>(weekValues(id).map((w,i)=>{const cf=Math.round(w.revenue*(isNoEvent(id)||i<9?1:isPriceRun(id)?1.12:isLabRun(id)?1.04:1.14));return {date:w.date,group:'total',revenue_actual:w.revenue,revenue_cf:cf,gap_abs:cf-w.revenue,gap_pct:cf?(cf-w.revenue)/cf*100:0}}))
 export const compare = (aId?:string,bId?:string) => { const aWeeks=weekValues(aId),bWeeks=weekValues(bId);const revenue=aWeeks.map((a,index)=>({period:a.date,a:a.revenue,b:bWeeks[index]?.revenue??a.revenue}));const aRevenue=revenue.reduce((sum,row)=>sum+row.a,0),bRevenue=revenue.reduce((sum,row)=>sum+row.b,0);const metrics=[{name:'Tržby',a:aRevenue,b:bRevenue},{name:'Návštěvnost',a:aWeeks.reduce((sum,row)=>sum+row.visitors,0),b:bWeeks.reduce((sum,row)=>sum+row.visitors,0)},{name:'Konverze',a:.26,b:isPriceRun(bId) ? .29 : .28},{name:'Průměrný košík',a:558,b:565},{name:'Dny bez zásob',a:1920,b:810}].map(item=>({name:item.name,a:item.a,b:item.b,diff:item.b-item.a,diff_pct:item.a?(item.b-item.a)/item.a*100:0}));return delay<CompareResult>({metrics,revenue}) }
-export const agent = (id = 'B1') => delay<AgentRun>({log:[{ts:'2026-11-27T18:00:01Z',tool:'query_dataset',args:{sql:id==='B2'?'SELECT region_id, AVG(competitor_price_index) FROM competitor_price_checks GROUP BY region_id':'SELECT supplier_id, AVG(delay_days) FROM deliveries GROUP BY supplier_id'},result_preview:id==='B2'?'REG2: index cen 0.84':'SUP03: 7.8 dne'}],answer:{primary_cause:{type:id==='B2'?'competitor_price_war':id==='B3'?'none':'supplier_delay',entity:id==='B2'?'REG2':id==='B3'?null:'SUP03'},confidence:.84},score:{total:id==='B4'?94:82,breakdown:{cause_type:28,entity:18,timing:13,scope:15,evidence:8},notes:['Důkazy jsou podložené dotazy nad datasetem.']}})
+export const agent = (id = 'B1') => {
+  const isPrice = id === 'B2'
+  const isNone = id === 'B3'
+  const primary = isPrice ? { type: 'competitor_price_war', entity: 'REG2' }
+    : isNone ? { type: 'none', entity: null } : { type: 'supplier_delay', entity: 'SUP03' }
+  const query = isPrice
+    ? 'SELECT region_id, AVG(competitor_price_index) AS price_index FROM competitor_price_checks GROUP BY region_id'
+    : 'SELECT supplier_id, AVG(delay_days) AS avg_delay FROM deliveries GROUP BY supplier_id'
+  const answer = {
+    primary_cause: primary,
+    start_date: isNone ? null : '2026-03-01',
+    affected: isNone ? { categories: [], regions: [], stores: [] } : isPrice
+      ? { categories: ['CAT01', 'CAT02'], regions: ['REG2'], stores: [] }
+      : { categories: ['CAT01', 'CAT02'], regions: [], stores: [] },
+    impact_estimate_pct: isNone ? 0 : isPrice ? -12.1 : -13.8,
+    evidence: [{ claim: isPrice ? 'Index cen konkurence v regionu REG2 výrazně klesl.' : 'Dodávky od SUP03 mají po začátku období vyšší zpoždění.', sql: query }],
+    alternatives_rejected: isNone ? [] : [{ hypothesis: isPrice ? 'supplier_delay' : 'marketing_campaign', reason: isPrice ? 'Změna se soustředí v jednom regionu a kopíruje cenový index.' : 'Růst zpoždění i výpadky zásob ukazují na problém dodavatele.' }],
+    confidence: isNone ? 0.91 : isPrice ? 0.84 : 0.79,
+  }
+  const score = isNone
+    ? { total: 97, breakdown: { cause_type: 30, entity: 20, timing: 15, scope: 20, evidence: 12 }, notes: ['Ve světě se nic mimořádného nestalo; agent správně nevymyslel začátek ani rozsah.', 'SQL důkaz vrátil řádky.'] }
+    : isPrice
+      ? { total: 94, breakdown: { cause_type: 30, entity: 20, timing: 15, scope: 17, evidence: 12 }, notes: ['Start události určen přesně.', 'Rozsah odpovědi se částečně liší od dotčených kategorií.', 'SQL důkaz vrátil řádky.'] }
+      : id === 'B4'
+        ? { total: 88, breakdown: { cause_type: 30, entity: 18, timing: 10, scope: 15, evidence: 15 }, notes: ['Typ příčiny sedí, entita nebo rozsah jsou jen částečně přesné.', 'Všechny tři důkazy vrátily řádky.'] }
+        : { total: 92, breakdown: { cause_type: 27, entity: 20, timing: 15, scope: 18, evidence: 12 }, notes: ['Začátek události určen přesně.', 'Ověřitelný SQL důkaz vrátil řádky.'] }
+  const log: AgentRun['log'] = [
+    { ts: '2026-11-27T18:00:01Z', tool: 'dataset_info', args: {}, result_preview: JSON.stringify({ period: { start: '2026-01-01', end: '2026-06-29' }, tables: { transactions: 24000, deliveries: 8200 } }) },
+    { ts: '2026-11-27T18:00:08Z', tool: 'run_sql', args: { query }, result_preview: JSON.stringify({ columns: isPrice ? ['region_id', 'price_index'] : ['supplier_id', 'avg_delay'], rows: isPrice ? [['REG2', 0.84]] : [['SUP03', 7.8]] }) },
+    { ts: '2026-11-27T18:00:16Z', tool: 'submit_answer', args: { answer }, result_preview: JSON.stringify({ status: 'ok', message: 'Odpověď uložena.' }) },
+  ]
+  return delay<AgentRun>({ log, answer, score })
+}
