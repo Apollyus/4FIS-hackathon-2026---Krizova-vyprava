@@ -369,6 +369,7 @@ CORRUPTIONS = [
     (10, "UPDATE store_visits_daily SET visitors = 1 WHERE date = '2026-03-03' AND store_id = 'ST02'"),
     (11, "UPDATE complaints SET date = '2025-12-31' WHERE complaint_id = 'CPL000001'"),
     (12, "UPDATE complaints SET reason = 'weather' WHERE complaint_id = 'CPL000002'"),
+    (13, "UPDATE supplier_invoices SET amount = amount + 10 WHERE invoice_id = 'INV000001'"),
 ]
 
 
@@ -382,3 +383,44 @@ def test_check_detects_corruption(small_db, check_no, sql):
     failed = {int(r.name.split(".")[0]) for r in run_checks(conn) if not r.passed}
     conn.close()
     assert check_no in failed, f"kontrola {check_no} chybu nechytila"
+
+
+# ---------------------------------------------------------------- derived.py (faktury, NPS)
+def test_supplier_invoices(small, small_ds):
+    sc, b, sim = small
+    inv = small_ds.tables["supplier_invoices"]
+    assert len(inv) == len(sim.deliveries) and inv["invoice_id"].is_unique
+    row = inv.iloc[0]                                         # D000001: P0001, 20 ks, o 2 dny pozdě
+    cost = b.products.set_index("product_id").loc["P0001", "unit_cost"]
+    assert row["amount"] == pytest.approx(round(20 * cost, 2))
+    assert row["late_delivery_credit"] == pytest.approx(round(row["amount"] * 0.04, 2))
+    assert row["supplier_id"] == "SUP01" and pd.Timestamp(row["invoice_date"]).date() == sc.period.day_to_date(6)
+
+
+def test_on_time_delivery_has_no_credit(small):
+    from story2data.data.derived import build_supplier_invoices
+    sc, b, sim = small
+    on_time = SimResult(**{**sim.__dict__, "deliveries": sim.deliveries.assign(delivered_day=4)})
+    assert build_supplier_invoices(sc, b, on_time)["late_delivery_credit"].iloc[0] == 0
+
+
+def test_nps_surveys(small, small_ds):
+    sc, b, sim = small
+    nps, tx = small_ds.tables["nps_surveys"], small_ds.tables["transactions"]
+    assert len(nps) and nps["survey_id"].is_unique
+    assert nps["score"].between(0, 10).all() and nps["customer_id"].notna().all()
+    assert 0.015 < len(nps) / tx["customer_id"].notna().sum() < 0.05           # ~3 % účtenek s kartou
+    home = b.customers.set_index("customer_id")["home_store_id"]
+    assert (home.loc[nps["customer_id"]].to_numpy() == nps["store_id"].to_numpy()).all()
+    assert 7.0 < nps["score"].mean() < 9.0                                     # bez velkých výpadků
+
+
+def test_nps_drops_with_stockouts(small):
+    """Stejná náhoda, jen víc vyprodaného zboží → nižší NPS."""
+    from story2data.data.derived import build_nps_surveys
+    sc, b, sim = small
+    tx, _ = expand_transactions(sc, b, sim)
+    calm = build_nps_surveys(sc, b, sim, tx)["score"].mean()
+    empty = SimResult(**{**sim.__dict__,
+                         "store_product_daily": sim.store_product_daily.assign(stock_close=0)})
+    assert build_nps_surveys(sc, b, empty, tx)["score"].mean() < calm - 3
