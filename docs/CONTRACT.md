@@ -42,6 +42,16 @@ REST API (David, story2data/api/main.py) volá jen funkce z §7  ──▶  Reac
 `REG1..`, `ST01..`, `SUP01..`, `CAT01..`, `P0001..`, `C00001..`, `PO000001..`, `D000001..`, `T0000001..`, `CMP0001..`.
 Každý dodavatel zásobuje 1–2 kategorie, každá kategorie má ≥ 2 dodavatele (substituce). Defaultní company musí obsahovat `SUP03`, `SUP05`, `REG1`, `REG2`, `REG3`.
 
+**Kontext firmy z příběhu** (volitelná pole `Company`, výchozí `None` = číselníky baseline podle pořadí a seedu):
+
+| pole | tvar | co dělá v baseline |
+|---|---|---|
+| `regions` | `[{name, store_cities: [město, …]}]` | první `REG` dostanou tyto názvy; každé město v `store_cities` = jedna prodejna (jdou jako první `ST`), zbytek do `n_stores` se doplní do regionů s nejméně prodejnami |
+| `categories` | `[název z katalogu]` | první `CAT` = tyto kategorie, neznámé názvy se přeskočí, zbytek z katalogu |
+| `suppliers` | `[{name, categories: [≤ 2 názvy]}]` | první `SUP` mají tento název a kategorie; ostatním baseline kategorie doplní |
+
+Délky nesmí přesáhnout `n_regions` / `n_stores` (součet měst) / `n_categories` / `n_suppliers`. Plní je `story.scenario_from_story` (setup z textu); nevyplněná pole nemění `run_id`.
+
 ## 4. Simulace (`types.SimResult`, `engine/base.py`)
 
 - **Granularita: store × product × den, agregovaně.** Jednotlivé účtenky vznikají až v datové vrstvě. Smyčka jen přes dny (180), uvnitř numpy pole `[S, P]`.

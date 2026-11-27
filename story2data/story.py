@@ -117,10 +117,21 @@ _SETUP_SCHEMA = {
         "company_name": {"type": ["string", "null"]},
         "period_start": {"type": ["string", "null"], "description": "YYYY-MM-DD"},
         "difficulty": {"anyOf": [{"type": "string", "enum": ["easy", "medium", "hard"]}, {"type": "null"}]},
+        # kontext firmy z příběhu (None = text ho neuvádí, doplní se výchozí číselníky)
+        "regions": {"anyOf": [{"type": "array", "items": {
+            "type": "object",
+            "properties": {"name": {"type": "string"}, "store_cities": {"type": "array", "items": {"type": "string"}}},
+            "required": ["name", "store_cities"], "additionalProperties": False}}, {"type": "null"}]},
+        "categories": {"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}]},
+        "suppliers": {"anyOf": [{"type": "array", "items": {
+            "type": "object",
+            "properties": {"name": {"type": "string"}, "categories": {"type": "array", "items": {"type": "string"}}},
+            "required": ["name", "categories"], "additionalProperties": False}}, {"type": "null"}]},
         "notes": {"type": "array", "items": {"type": "string"}},
     },
     "required": ["n_regions", "n_stores", "n_suppliers", "n_categories", "n_products", "n_customers",
-                 "period_days", "seed", "company_name", "period_start", "difficulty", "notes"],
+                 "period_days", "seed", "company_name", "period_start", "difficulty",
+                 "regions", "categories", "suppliers", "notes"],
     "additionalProperties": False,
 }
 
@@ -132,7 +143,46 @@ Co v textu není, nastav na null (doplní se výchozí hodnoty). Nevymýšlej č
 - period_start = začátek sledovaného období (např. „data za rok 2025“ -> 2025-01-01). NE začátek události.
 - period_days 28–730 („půl roku“ = 182, „rok“ = 365)
 - difficulty: easy („jednoduché“, „pro začátečníky“), hard („těžké“, „zákeřné“), jinak null
-- notes: krátké poznámky česky k tomu, co jsi převedl."""
+- regions: jen když text jmenuje místa. Jeden záznam na region: name = název regionu (když text region
+  nejmenuje, použij region z číselníku níže, kam město patří, např. Brno -> „Jižní Morava“; neznámé město
+  = samo sobě regionem), store_cities = město každé prodejny, kterou text v regionu výslovně uvádí
+  („dvě prodejny v Brně“ -> ["Brno", "Brno"]). Jinak null.
+- categories: jen když text jmenuje sortiment; názvy VÝHRADNĚ z katalogu kategorií níže. Jinak null.
+- suppliers: jen dodavatelé, které text jmenuje (název přesně jako v textu). categories = co podle textu
+  dodává (z katalogu kategorií, nejvýš 2; když to z názvu či textu jasně plyne, např. „Mlékárna X“ -> Mléčné).
+  Kategorie dodavatelů zahrň i do categories. Jinak null.
+- Počty musí sedět s kontextem: n_regions >= počet regions, n_stores >= součet store_cities, n_suppliers >=
+  počet suppliers, n_categories >= počet categories. Uvádí-li text počet, ten má přednost.
+- notes: krátké poznámky česky k tomu, co jsi převedl (např. „Brno zařazeno do regionu Jižní Morava“).
+
+Číselník regionů (region: města): {regions}
+Katalog kategorií: {categories}"""
+
+
+def _setup_system() -> str:
+    from story2data.data.baseline import _CATEGORIES, _REGIONS
+    regions = "; ".join(f"{name}: {', '.join(cities)}" for name, cities in _REGIONS)
+    return _SETUP_SYSTEM.format(regions=regions, categories=", ".join(c[0] for c in _CATEGORIES))
+
+
+def _cities_heuristic(t: str) -> list[dict] | None:
+    """Známá města z (normalizovaného) textu -> regiony s jednou prodejnou na zmíněné město.
+    Město se pozná celým názvem („Brno“) nebo skloněné po předložce („v Brně“, „do Plzně“)."""
+    from story2data.data.baseline import _REGIONS
+    found: list[tuple[int, int, str]] = []                 # (pozice v textu, index regionu, město)
+    for ri, (_, cities) in enumerate(_REGIONS):
+        for city in cities:
+            tok = _norm(city)
+            stem = "praz" if tok == "praha" else tok[:max(3, len(tok) - 2)] if len(tok) > 5 else tok[:3]
+            m = re.search(r"\b" + re.escape(tok) + r"\b", t) or re.search(r"\b(?:v|ve|z|ze|do|u|na)\s+" + re.escape(stem), t)
+            if m:
+                found.append((m.start(), ri, city))
+    if not found:
+        return None
+    regions: dict[int, dict] = {}
+    for _, ri, city in sorted(found):
+        regions.setdefault(ri, {"name": _REGIONS[ri][0], "store_cities": []})["store_cities"].append(city)
+    return list(regions.values())
 
 
 def _setup_heuristic(text: str) -> dict:
@@ -165,12 +215,17 @@ def _setup_heuristic(text: str) -> dict:
         out["period_days"] = round(n * 30.4)
     elif n := _num(r"(\d+)\s*tyd", t_setup):
         out["period_days"] = 7 * n
+    elif n := _num(r"(\d+)\s*(?:dni|dnu)\b", t_setup):
+        out["period_days"] = n
     if y := _num(r"\b(20\d\d)\b", t_setup):
         out["period_start"] = f"{y}-01-01"
     if _has(t_all, ["lehk", "snadn", "jednoduch", "pro zacatecnik"]):
         out["difficulty"] = "easy"
     elif _has(t_all, ["tezk", "obtizn", "slozit", "zakern", "hardcore"]):
         out["difficulty"] = "hard"
+    out["regions"] = _cities_heuristic(t_setup)
+    if out["regions"]:
+        out["notes"].append("Města z textu: " + ", ".join(f"{c} ({r['name']})" for r in out["regions"] for c in r["store_cities"]))
     nm = re.search(r"[„\"']([^“\"']{2,40})[“\"']", text) or re.search(
         r"\b(?:[Ff]irma|[Řř]etězec|[Ss]íť)\s+([A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ][\w\-]+(?:\s+(?:s\.r\.o\.|a\.s\.|[A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ][\w\-]+))*)", text)
     if nm:
@@ -186,10 +241,39 @@ def _apply_setup(setup: dict, base: Scenario) -> Scenario:
             comp[k] = _clamp(k, int(setup[k]))
     if setup.get("company_name"):
         comp["name"] = str(setup["company_name"])[:60]
+    # kontext z příběhu: regiony s městy, sortiment, dodavatelé (prázdné = neuvedeno)
+    regions = [{"name": str(r.get("name", "")).strip(), "store_cities": [str(c).strip() for c in r.get("store_cities") or [] if str(c).strip()]}
+               for r in setup.get("regions") or [] if str(r.get("name", "")).strip()][:_BOUNDS["n_regions"][1]]
+    categories = [str(c).strip() for c in setup.get("categories") or [] if str(c).strip()]
+    suppliers = [{"name": str(s.get("name", "")).strip()[:80], "categories": [str(c).strip() for c in s.get("categories") or []][:2]}
+                 for s in setup.get("suppliers") or [] if str(s.get("name", "")).strip()][:_BOUNDS["n_suppliers"][1]]
+    for s in suppliers:                                  # co dodavatelé dodávají, musí firma prodávat
+        categories += [c for c in s["categories"] if c not in categories]
+    categories = list(dict.fromkeys(categories))[:_BOUNDS["n_categories"][1]]
+    if regions:
+        comp["regions"] = regions
+        comp["n_regions"] = max(comp["n_regions"], len(regions)) if setup.get("n_regions") else len(regions)
+        comp["n_stores"] = max(comp["n_stores"], sum(len(r["store_cities"]) for r in regions))
+        if setup.get("n_stores") is None and all(r["store_cities"] for r in regions):
+            comp["n_stores"] = max(2, sum(len(r["store_cities"]) for r in regions))  # „jedna v Praze, jedna v Brně“
+    if categories:
+        comp["categories"] = categories
+        comp["n_categories"] = _clamp("n_categories", max(comp["n_categories"], len(categories)))
+    if suppliers:
+        comp["suppliers"] = suppliers
+        comp["n_suppliers"] = _clamp("n_suppliers", max(comp["n_suppliers"], len(suppliers)))
     # soudržnost: aspoň 1 prodejna na region, aspoň 2 produkty na kategorii a 2 dodavatelé na kategorii
-    comp["n_stores"] = max(comp["n_stores"], comp["n_regions"])
+    comp["n_stores"] = _clamp("n_stores", max(comp["n_stores"], comp["n_regions"]))
     comp["n_products"] = max(comp["n_products"], 4 * comp["n_categories"])
     comp["n_suppliers"] = max(comp["n_suppliers"], 2)
+    # kontext převzatý z base (dřívější text), který s novými počty nesedí, zahodit
+    if comp.get("regions") and (len(comp["regions"]) > comp["n_regions"]
+                                or sum(len(r["store_cities"]) for r in comp["regions"]) > comp["n_stores"]):
+        comp["regions"] = None
+    if comp.get("categories") and len(comp["categories"]) > comp["n_categories"]:
+        comp["categories"] = None
+    if comp.get("suppliers") and len(comp["suppliers"]) > comp["n_suppliers"]:
+        comp["suppliers"] = None
     data = base.model_dump(mode="json")
     data["company"] = Company(**comp).model_dump(mode="json")
     if setup.get("period_days"):
@@ -332,7 +416,7 @@ def scenario_from_story(text: str, base: Scenario | None = None) -> Scenario:
     """Pár vět -> kompletní Scenario (firma, období, obtížnost, události). Nic nespouští."""
     base = base or Scenario(scenario_id="pribeh")
     try:
-        setup = complete_json(_SETUP_SYSTEM, f"Popis:\n{text.strip()}", _SETUP_SCHEMA)
+        setup = complete_json(_setup_system(), f"Popis:\n{text.strip()}", _SETUP_SCHEMA)
         llm_ok = True
     except LLMUnavailable:
         setup, llm_ok = _setup_heuristic(text), False

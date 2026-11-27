@@ -155,8 +155,9 @@ def baseline(scenario: Scenario) -> dict:
 
 @app.post("/api/interpret")
 def interpret(body: InterpretIn) -> dict:
-    from story2data.data.baseline import build_baseline
-    from story2data.llm.interpreter import interpret as interpret_text
+    """Text -> scénář, stejnou cestou jako /api/story (firma a období z textu, pak události).
+    `base` = aktuální nastavení ve formuláři; text ho přepíše jen tam, kde něco uvádí."""
+    from story2data.story import scenario_from_story
 
     base = body.base
     if base is None:
@@ -164,8 +165,9 @@ def interpret(body: InterpretIn) -> dict:
         if not examples:
             raise HTTPException(503, "Není dostupný výchozí scénář")
         base = Scenario.load(str(examples[0]))
+    base = base.model_copy(update={"scenario_id": "pribeh"})   # vlastní příběh, ne vzor
     try:
-        return to_json(interpret_text(body.text, build_baseline(base), base))
+        return to_json(scenario_from_story(body.text, base))
     except NotImplementedError as exc:
         raise unavailable(exc) from exc
     except (ValueError, TypeError) as exc:

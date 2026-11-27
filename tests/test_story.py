@@ -36,6 +36,35 @@ def test_heuristic_setup_and_events():
     assert sc.interpretation.status == "partial"          # heuristika nikdy netvrdí "supported"
 
 
+def test_heuristic_takes_cities_and_days_from_text():
+    sc = story.scenario_from_story("Firma má 2 prodejny ve 2 regionech: jednu v Praze a jednu v Brně. "
+                                   "Sledujeme 240 dní od roku 2026. Od března dodavatel nápojů dodává pozdě.")
+    assert (sc.company.n_regions, sc.company.n_stores, sc.period.days) == (2, 2, 240)
+    b = build_baseline(sc)
+    assert b.stores[["region_id", "city"]].values.tolist() == [["REG1", "Praha"], ["REG2", "Brno"]]
+
+
+def test_setup_context_reaches_baseline_and_interpreter(monkeypatch):
+    """LLM setup s městy a dodavateli -> baseline je použije a interpreter je vidí v popisu firmy."""
+    setup = {k: None for k in story._SETUP_SCHEMA["required"]} | {
+        "n_stores": None, "notes": [],
+        "regions": [{"name": "Praha", "store_cities": ["Praha"]}, {"name": "Jižní Morava", "store_cities": ["Brno"]}],
+        "suppliers": [{"name": "Drogerie a nápoje Vltava s.r.o.", "categories": ["Drogerie", "Nápoje"]}],
+    }
+    seen = {}
+
+    def fake_interpret(text, baseline, base):
+        seen["summary"] = interpreter.summary_for_llm(baseline)
+        return base.model_copy(update={"interpretation": base.interpretation.model_copy(update={"source_text": text})})
+
+    monkeypatch.setattr(story, "complete_json", lambda *a, **k: setup)
+    monkeypatch.setattr(interpreter, "interpret", fake_interpret)
+    sc = story.scenario_from_story("Dvě prodejny, Praha a Brno, dodavatel Drogerie a nápoje Vltava s.r.o.")
+    assert (sc.company.n_regions, sc.company.n_stores) == (2, 2)
+    assert "SUP01 Drogerie a nápoje Vltava s.r.o.: dodává" in seen["summary"]
+    assert "REG2 Jižní Morava: prodejny ST02 (Brno)" in seen["summary"]
+
+
 def test_price_war_city_percent_duration_and_name():
     sc = story.scenario_from_story("Řetězec „Večerka Plus“ má 30 poboček. V Brně začne v dubnu konkurence "
                                    "zlevňovat o 20 % a vydrží to 10 týdnů. Udělej to těžké.")

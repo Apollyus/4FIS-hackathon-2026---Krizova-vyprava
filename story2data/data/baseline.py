@@ -13,6 +13,7 @@ nezmění produkty ani dodavatele.
 """
 from __future__ import annotations
 
+import unicodedata
 from datetime import timedelta
 
 import numpy as np
@@ -133,31 +134,146 @@ def assign_supplier_categories(n_suppliers: int, n_categories: int, rng: np.rand
     return out
 
 
+def complete_supplier_categories(fixed: list[list[int]], n_suppliers: int, n_categories: int,
+                                 rng: np.random.Generator) -> list[list[int]]:
+    """Doplní kategorie dodavatelům, které příběh neurčil.
+
+    `fixed[k]` = kategorie, které dodavateli k určil příběh (prázdný seznam = neurčeno),
+    len(fixed) <= n_suppliers. Dodavatelé za koncem `fixed` jsou neurčení celí.
+    Určené kategorie se NEMĚNÍ. Cíl: každý dodavatel 1–2 kategorie, každá kategorie
+    aspoň 2 dodavatele, pokud to počet volných dodavatelů dovolí.
+    Náhoda jen z `rng` (deterministické).
+    """
+    out = [list(cs) for cs in fixed] + [[] for _ in range(n_suppliers - len(fixed))]
+    count = np.zeros(n_categories, dtype=int)            # kolik dodavatelů má každá kategorie
+    for cs in out:
+        count[cs] += 1
+    tie = rng.permutation(n_categories)                  # pořadí při shodě, ať to není vždy CAT01
+    free = [k for k, cs in enumerate(out) if not cs]
+    # hladově: volný dodavatel dostane kategorii s nejmenším pokrytím; druhou jen, když ještě nemá 2 dodavatele
+    for k in free:
+        order = sorted(range(n_categories), key=lambda c: (count[c], tie[c]))
+        take = order[:1] + [c for c in order[1:2] if count[c] < 2]
+        out[k] = [int(c) for c in take]
+        count[take] += 1
+    # pojistka: kategorie bez dodavatele (málo volných dodavatelů) přidat tomu, kdo má nejméně kategorií
+    for c in np.flatnonzero(count == 0):
+        k = min(range(n_suppliers), key=lambda s: (len(out[s]), s not in free, s))
+        out[k].append(int(c))
+        count[c] += 1
+    return out
+
+
+def _norm(s: str) -> str:
+    """Malá písmena bez diakritiky, pro porovnání názvů z příběhu s číselníky."""
+    return "".join(ch for ch in unicodedata.normalize("NFKD", s.lower().strip()) if not unicodedata.combining(ch))
+
+
+_REGION_BY_CITY = {_norm(city): i for i, (_, cities) in enumerate(_REGIONS) for city in cities}
+_CATEGORY_BY_NAME = {_norm(cat[0]): i for i, cat in enumerate(_CATEGORIES)}
+
+
+def _region_table(company) -> list[tuple[str, list[str], list[str]]]:
+    """Regiony firmy: (název, města prodejen z příběhu, města pro doplnění dalších prodejen).
+
+    Regiony z příběhu jdou první; zbytek doplní výchozí číselník (bez těch, které už příběh použil)."""
+    table, used = [], set()
+    for spec in company.regions or []:
+        known = next((i for i, (name, _) in enumerate(_REGIONS) if _norm(name) == _norm(spec.name)), None)
+        if known is None:   # „Brno“ jako název regionu -> region, kam Brno patří
+            known = next((_REGION_BY_CITY[_norm(c)] for c in [spec.name, *spec.store_cities] if _norm(c) in _REGION_BY_CITY), None)
+        pool = list(_REGIONS[known][1]) if known is not None else []
+        pool = list(dict.fromkeys([*spec.store_cities, *pool])) or [spec.name]
+        if known is not None:
+            used.add(known)
+        table.append((spec.name, list(spec.store_cities), pool))
+    for i, (name, cities) in enumerate(_REGIONS):
+        if len(table) >= company.n_regions:
+            break
+        if i not in used:
+            table.append((name, [], list(cities)))
+    return table
+
+
+def _brand(company_name: str) -> str:
+    """„Dvě pobočky s.r.o.“ -> „Dvě pobočky“ (prefix názvu prodejny)."""
+    words = company_name.split()
+    while len(words) > 1 and _norm(words[-1]).rstrip(",") in ("s.r.o.", "a.s.", "spol.", "k.s.", "v.o.s.", "s", "r.", "o."):
+        words.pop()
+    return " ".join(words).rstrip(",") or company_name
+
+
+def _store_label(city: str, k: int, n_same: int) -> str:
+    """Popisek prodejny: Praha má čtvrti, jinde „Brno“, „Brno 2“…"""
+    if _norm(city) == "praha":
+        return f"Praha-{_PRAHA_PARTS[k % len(_PRAHA_PARTS)]}"
+    return city if n_same == 0 else f"{city} {n_same + 1}"
+
+
+def _stores_from_story(company) -> tuple[list[str], np.ndarray, list[str], list[str]]:
+    """Regiony a prodejny, když příběh uvádí regiony (company.regions). Vrací
+    (názvy regionů, region každé prodejny, město každé prodejny, popisek každé prodejny)."""
+    table = _region_table(company)
+    st_reg, cities = [], []
+    for ri, (_, explicit, _) in enumerate(table):     # nejdřív prodejny přesně podle příběhu
+        for city in explicit:
+            st_reg.append(ri)
+            cities.append(city)
+    counts = np.bincount(np.array(st_reg, dtype=int), minlength=len(table))
+    while len(st_reg) < company.n_stores:             # zbytek do regionů s nejméně prodejnami
+        ri = int(np.argmin(counts))
+        pool = table[ri][2]
+        st_reg.append(ri)
+        cities.append(pool[counts[ri] % len(pool)])
+        counts[ri] += 1
+    labels, seen, praha = [], {}, {}
+    for ri, city in zip(st_reg, cities):
+        key = _norm(city)
+        labels.append(_store_label(city, praha.get(ri, 0), seen.get(key, 0)))
+        seen[key] = seen.get(key, 0) + 1
+        if key == "praha":
+            praha[ri] = praha.get(ri, 0) + 1
+    return [t[0] for t in table], np.array(st_reg, dtype=int), cities, labels
+
+
+def _category_order(company) -> list[int]:
+    """Indexy kategorií z katalogu: nejdřív ty z příběhu (neznámé názvy se přeskočí), pak katalog po pořadí."""
+    chosen = [_CATEGORY_BY_NAME[_norm(n)] for n in company.categories or [] if _norm(n) in _CATEGORY_BY_NAME]
+    chosen = list(dict.fromkeys(chosen))
+    rest = [i for i in range(len(_CATEGORIES)) if i not in chosen]
+    return (chosen + rest)[:company.n_categories]
+
+
 # ---------------------------------------------------------------- hlavní funkce
 def build_baseline(scenario: Scenario) -> Baseline:
     c, seed, start = scenario.company, scenario.seed, scenario.period.start
     n_reg, n_st, n_sup = c.n_regions, c.n_stores, c.n_suppliers
     n_cat, n_p, n_cus = c.n_categories, c.n_products, c.n_customers
 
-    # --- regions
+    # --- regions + stores
     reg_ids = [f"REG{i + 1}" for i in range(n_reg)]
-    regions = _df("regions", {"region_id": reg_ids, "name": [_REGIONS[i][0] for i in range(n_reg)]})
-
-    # --- stores: rovnoměrně po regionech (ST01 -> REG1, ST02 -> REG2, ...)
     r = gen(seed, "baseline", _K_STORES)
-    st_reg = np.arange(n_st) % n_reg
-    cities, names, used = [], [], {}
-    for s, ri in enumerate(st_reg):
-        k = used.get(ri, 0)
-        used[ri] = k + 1
-        region_cities = _REGIONS[ri][1]
-        city = region_cities[k % len(region_cities)]
-        if city == "Praha":
-            label = f"Praha-{_PRAHA_PARTS[k % len(_PRAHA_PARTS)]}"
-        else:
-            label = city if k < len(region_cities) else f"{city} {k // len(region_cities) + 1}"
-        cities.append(city)
-        names.append(f"{c.name.split()[0]} {label}")
+    if c.regions is not None:
+        # podle příběhu: skutečná města, prodejny tam, kde je příběh uvádí
+        reg_names, st_reg, cities, labels = _stores_from_story(c)
+        names = [f"{_brand(c.name)} {label}" for label in labels]
+    else:
+        # výchozí: rovnoměrně po regionech (ST01 -> REG1, ST02 -> REG2, ...)
+        reg_names = [_REGIONS[i][0] for i in range(n_reg)]
+        st_reg = np.arange(n_st) % n_reg
+        cities, names, used = [], [], {}
+        for s, ri in enumerate(st_reg):
+            k = used.get(ri, 0)
+            used[ri] = k + 1
+            region_cities = _REGIONS[ri][1]
+            city = region_cities[k % len(region_cities)]
+            if city == "Praha":
+                label = f"Praha-{_PRAHA_PARTS[k % len(_PRAHA_PARTS)]}"
+            else:
+                label = city if k < len(region_cities) else f"{city} {k // len(region_cities) + 1}"
+            cities.append(city)
+            names.append(f"{c.name.split()[0]} {label}")
+    regions = _df("regions", {"region_id": reg_ids, "name": reg_names})
     size_m2 = (np.round(r.choice([450, 800, 1400], size=n_st, p=[0.35, 0.40, 0.25])
                         * r.uniform(0.85, 1.15, size=n_st), -1)).astype(int)
     opened = [start - timedelta(days=int(d)) for d in r.integers(400, 15 * 365, size=n_st)]
@@ -168,7 +284,7 @@ def build_baseline(scenario: Scenario) -> Baseline:
     })
 
     # --- categories
-    cats = _CATEGORIES[:n_cat]
+    cats = [_CATEGORIES[i] for i in _category_order(c)] if c.categories is not None else _CATEGORIES[:n_cat]
     categories = _df("categories", {
         "category_id": [f"CAT{i + 1:02d}" for i in range(n_cat)],
         "name": [x[0] for x in cats], "price_sensitivity": [x[1] for x in cats],
@@ -181,9 +297,19 @@ def build_baseline(scenario: Scenario) -> Baseline:
     reliability = np.round(r.uniform(0.86, 0.99, size=n_sup), 2)
 
     # --- přiřazení dodavatel -> kategorie (a obráceně)
-    sup_cats = assign_supplier_categories(n_sup, n_cat, gen(seed, "baseline", _K_ASSIGN))
+    sup_names: list[str | None] = [None] * n_sup
+    if c.suppliers is not None:
+        # podle příběhu: jméno a kategorie, které dodavatel opravdu dodává; zbytek doplnit
+        cat_index = {_norm(x[0]): i for i, x in enumerate(cats)}
+        fixed = [list(dict.fromkeys(cat_index[_norm(n)] for n in spec.categories if _norm(n) in cat_index))[:2]
+                 for spec in c.suppliers]
+        sup_cats = complete_supplier_categories(fixed, n_sup, n_cat, gen(seed, "baseline", _K_ASSIGN))
+        sup_names[:len(c.suppliers)] = [spec.name for spec in c.suppliers]
+    else:
+        sup_cats = assign_supplier_categories(n_sup, n_cat, gen(seed, "baseline", _K_ASSIGN))
     suppliers = _df("suppliers", {
-        "supplier_id": sup_ids, "name": [supplier_name(k, [cats[ci][0] for ci in cs]) for k, cs in enumerate(sup_cats)],
+        "supplier_id": sup_ids,
+        "name": [sup_names[k] or supplier_name(k, [cats[ci][0] for ci in cs]) for k, cs in enumerate(sup_cats)],
         "base_lead_time_days": lead, "reliability_rating": reliability,
     })
     cat_sups: list[list[int]] = [[] for _ in range(n_cat)]
