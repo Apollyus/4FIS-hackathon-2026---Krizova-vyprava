@@ -1,0 +1,105 @@
+# CI/CD: testy na každém PR i pushi; po pushi do main nasadí backend na VPS a frontend na Vercel.
+#
+# Secrets (Settings → Secrets and variables → Actions):
+#   VPS_SSH_KEY        privátní klíč deploy uživatele (veřejný je v ~/.ssh/authorized_keys na VPS)
+#   VPS_HOST           51.210.148.80
+#   VPS_USER           ubuntu
+#   VERCEL_TOKEN       token z vercel.com/account/tokens
+#   VERCEL_ORG_ID      z frontend/.vercel/project.json po `vercel link`
+#   VERCEL_PROJECT_ID  z frontend/.vercel/project.json po `vercel link`
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  backend-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: pytest -q
+        env:
+          LLM_PROVIDER: none
+
+  frontend-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  deploy-backend:
+    needs: [backend-test, frontend-build]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: SSH klíč
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "${{ secrets.VPS_HOST }}" >> ~/.ssh/known_hosts
+      - name: Nahrát kód na VPS
+        run: |
+          rsync -az --delete \
+            --exclude .git --exclude .venv --exclude runs --exclude frontend \
+            --exclude .env --exclude '__pycache__' \
+            -e "ssh -i ~/.ssh/deploy_key" \
+            ./ "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}:/home/ubuntu/story2data/"
+      - name: Build + restart kontejneru
+        run: |
+          ssh -i ~/.ssh/deploy_key "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}" '
+            set -e
+            cd /home/ubuntu/story2data
+            docker compose -f deploy/docker-compose.yml up -d --build --remove-orphans
+            docker image prune -f
+            for i in $(seq 1 30); do
+              curl -fsS http://localhost:8010/api/examples > /dev/null && echo "API OK" && exit 0
+              sleep 2
+            done
+            docker logs --tail 50 story2data-api; exit 1
+          '
+
+  deploy-frontend:
+    needs: [deploy-backend]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm i -g vercel@latest
+      - run: vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
+      - run: vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
+      - run: vercel deploy --prebuilt --prod --token=${{ secrets.VERCEL_TOKEN }}

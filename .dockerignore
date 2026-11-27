@@ -1,0 +1,14 @@
+.git
+.github
+.venv
+venv
+.env
+.env.*
+runs
+frontend
+docs
+tests
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.DS_Store

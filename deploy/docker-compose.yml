@@ -1,0 +1,29 @@
+# Backend na VPS.  CI (.github/workflows/deploy.yml) sem nahraje kód a spustí:
+#   docker compose -f deploy/docker-compose.yml up -d --build
+# Klíče k LLM jsou v /home/ubuntu/story2data/.env (na serveru, ne v gitu).
+name: story2data
+
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: story2data-api:latest
+    container_name: story2data-api
+    restart: unless-stopped
+    env_file: ../.env
+    environment:
+      S2D_RUNS_DIR: /data/runs
+    ports:
+      - "8010:8000"          # na VPS je :8000 obsazený jiným projektem
+    volumes:
+      - runs:/data/runs
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/examples', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  runs:
