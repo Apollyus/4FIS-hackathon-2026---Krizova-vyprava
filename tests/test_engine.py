@@ -233,3 +233,24 @@ def test_demo_scale_is_fast(base):
     t = time.perf_counter()
     simulate(load("supplier_delay"), base)
     assert time.perf_counter() - t < 2.0      # cíl < 1 s, rezerva pro pomalé stroje
+
+
+def test_difficulty_changes_noise_but_not_the_story(base):
+    """Vyšší obtížnost = víc šumu (návštěvnost i dodávky), ale stopa zpoždění zůstává."""
+    noise, late, drop = {}, {}, {}
+    for level in ("easy", "medium", "hard"):
+        s = load("supplier_delay").model_copy(update={"difficulty": level})
+        sim, cf = simulate(s, base), simulate(s.counterfactual(), base)
+        # rozptyl návštěvnosti očištěný o den v týdnu, v klidném období před eventy
+        quiet = cf.store_daily[cf.store_daily["day"] < 50]
+        expected = quiet.groupby(["store_id", quiet["day"] % 7])["visitors"].transform("mean")
+        noise[level] = (quiet["visitors"] / expected).std()
+        m = cf.deliveries.merge(cf.purchase_orders, on="po_id")
+        late[level] = (m["delivered_day"] > m["promised_day"]).mean()
+        sup = set(base.products.loc[base.products["supplier_id"] == "SUP03", "product_id"])
+        rev = lambda r, ids=sup: r.store_product_daily.loc[(r.store_product_daily["day"] >= 80)
+                                                        & r.store_product_daily["product_id"].isin(ids), "revenue"].sum()
+        drop[level] = 1 - rev(sim) / rev(cf)
+    assert noise["easy"] < noise["medium"] < noise["hard"], noise
+    assert late["easy"] < late["medium"] < late["hard"], late
+    assert min(drop.values()) > 0.10, drop
