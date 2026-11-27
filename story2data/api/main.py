@@ -105,6 +105,33 @@ def examples() -> list[dict]:
     return [Scenario.load(str(p)).model_dump(mode="json") for p in sorted(config.EXAMPLES_DIR.glob("*.json"))]
 
 
+# ---------- ukázkový případ (úvod: „Prohlédnout ukázku“) ----------
+DEMO_EXAMPLE = "supplier_delay"     # pevný vzor: zpoždění dodavatele + reklamní kampaň jako falešná stopa
+
+
+def _demo_scenario() -> Scenario:
+    return Scenario.load(str(config.EXAMPLES_DIR / f"{DEMO_EXAMPLE}.json"))
+
+
+@app.get("/api/demo")
+def demo_info() -> dict:
+    """ID ukázkového případu a jestli už je vygenerovaný (UI podle toho označí „Ukázka“)."""
+    run_id = _demo_scenario().run_id()
+    return {"run_id": run_id, "ready": (config.RUNS_DIR / run_id / "meta.json").exists()}
+
+
+@app.post("/api/demo")
+def demo_open() -> dict:
+    """Zajistí ukázkový případ (z cache okamžitě, jinak ho jednou vygeneruje) a vrátí jeho ID."""
+    from story2data.pipeline import run
+
+    try:
+        result = run(_demo_scenario())
+    except NotImplementedError as exc:
+        raise unavailable(exc) from exc
+    return {"run_id": result.run_id, "ready": True}
+
+
 @app.post("/api/baseline")
 def baseline(scenario: Scenario) -> dict:
     """-> BaselineSummary (regions, categories, suppliers s category_ids, stores) pro selectboxy v UI."""

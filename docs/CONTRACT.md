@@ -129,6 +129,7 @@ from story2data.evaluation.scoring import score             # SHOULD
 | GET | `/runs/{id}/export.zip` | ZIP se všemi tabulkami jako CSV | `data.store.export_csv` |
 | GET | `/runs/{id}/agent` | `AgentRun` | agent_log.jsonl, agent_answer.json, `score` (SHOULD) |
 | GET | `/blind` | `BlindRun[]` | slepé runy z `runs/blind/*/meta.json`, `run_id` = `blind/<id>`, `has_answer` (SHOULD) |
+| GET / POST | `/demo` | `DemoInfo` `{run_id, ready}` | ukázkový případ (vzor `supplier_delay`): GET vrátí jeho ID a jestli je vygenerovaný, POST ho zajistí přes `pipeline.run` (z cache hned) |
 | GET | `/views` | `RoleInfo[]` | `data.views.role_list` – role (Obchod, Logistika, Zákaznická péče, Vedení) a jejich grafy |
 | GET | `/runs/{id}/views/{role}` | `ChartResult[]` | `data.views.role_charts` – přednastavené grafy role i s daty (SQL nad dataset.sqlite) |
 | POST | `/runs/{id}/chart` `{question}` | `ChartResult` | `llm.charts.chart_from_text` – graf z textu (AI píše SELECT, read-only, timeout); 503 bez LLM, 422 když selže |

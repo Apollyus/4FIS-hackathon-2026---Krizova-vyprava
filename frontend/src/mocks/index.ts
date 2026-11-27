@@ -1,6 +1,6 @@
 // Deterministické demo odpovědi odpovídající REST typům. Vlastník: David.
 import type {
-  AgentRun, BaselineSummary, BlindRun, ChartResult, RoleInfo, SweepResult, CompareResult, CounterfactualRow, DecompRow, Findings,
+  AgentRun, BaselineSummary, BlindRun, DemoInfo, ChartResult, RoleInfo, SweepResult, CompareResult, CounterfactualRow, DecompRow, Findings,
   GroundTruth, Row, RunMeta, RunResult, Scenario, SchemaTable, TableInfo,
 } from '../api/types.ts'
 
@@ -110,3 +110,5 @@ export const sweep = (body: { event_id: string; field: string; values: number[];
       metrics: { revenue: 186_000_000 * (1 + p50 / 100), visitors: 1_730_000, conversion: 0.64 + p50 / 400, avg_basket: 169, stockout_days: 1000 + v * 1000, complaints: 4500 + v * 260 } }
   }),
 })
+
+export const demo = () => delay<DemoInfo>({ run_id: SUPPLIER_ID, ready: true })

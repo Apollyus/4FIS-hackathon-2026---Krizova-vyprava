@@ -26,7 +26,7 @@ const STATUS = {
 } as const
 
 // rozepsaná práce přežije přechod na jinou stránku a zpět
-const draft: { mode: string; quick: string; story: string; scenario: Scenario | null } = { mode: 'quick', quick: QUICK_EXAMPLES[0].text, story: '', scenario: null }
+const draft: { mode: string; quick: string; story: string; scenario: Scenario | null } = { mode: 'quick', quick: '', story: '', scenario: null }   // začíná prázdné, příklady jsou na kliknutí
 
 function Interpretation({ scenario }: { scenario: Scenario }) {
   const { status, notes, unsupported_parts: unsupported } = scenario.interpretation
@@ -96,7 +96,7 @@ export default function ScenarioPage() {
 
       {mode === 'quick' && <>
         <Panel icon={Sparkles} title="Co se ve firmě stalo?" subtitle="Napište velikost sítě, období a události. Co neuvedete, doplníme.">
-          <Textarea aria-label="Popis firmy a událostí" autosize minRows={4} value={quickText} onChange={(e) => setQuickText(e.currentTarget.value)} disabled={quick.isPending} />
+          <Textarea aria-label="Popis firmy a událostí" autosize minRows={4} placeholder="Popište firmu (kolik prodejen, regionů, za jaké období) a co se v ní stane. Nebo klikněte na jeden z příkladů níže." value={quickText} onChange={(e) => setQuickText(e.currentTarget.value)} disabled={quick.isPending} />
           <div className="row">
             <span className="hint">Vyzkoušejte:</span>
             {QUICK_EXAMPLES.map((example) => (
