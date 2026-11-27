@@ -9,7 +9,13 @@ from story2data.pipeline import run
 from story2data.scenario import Scenario
 
 if __name__ == "__main__":
-    res = run(Scenario.load(sys.argv[1]), force="--force" in sys.argv)
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    if not args:
+        sys.exit("Použití: python scripts/run_scenario.py <scenario.json> [--force]")
+    res = run(Scenario.load(args[0]), force="--force" in sys.argv)
     print(res.run_id, res.timings)
     for c in res.checks:
         print(("OK  " if c.passed else "FAIL"), c.name, c.detail)
+    n_ok = sum(c.passed for c in res.checks)
+    print(f"{n_ok}/{len(res.checks)} kontrol OK")
+    sys.exit(0 if n_ok == len(res.checks) else 1)
