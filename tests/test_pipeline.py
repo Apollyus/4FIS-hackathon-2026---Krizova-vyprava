@@ -10,7 +10,7 @@ import pytest
 
 from story2data import config, pipeline
 from story2data.scenario import Scenario
-from story2data.types import CheckResult, Dataset, GroundTruth
+from story2data.types import CheckResult, Dataset
 
 
 @pytest.fixture
@@ -39,10 +39,13 @@ def fake_modules(tmp_path, monkeypatch):
 
     monkeypatch.setattr(pipeline, "write_dataset", fake_write)
     monkeypatch.setattr(pipeline, "open_dataset", lambda d: sqlite3.connect(d / "dataset.sqlite"))
-    monkeypatch.setattr(
-        pipeline, "build_ground_truth",
-        lambda *a: GroundTruth(events=[], propagation=[], counterfactual={"gap_abs": 0}),
-    )
+    def fake_truth(truth_dir, *a):
+        truth_dir.mkdir(parents=True, exist_ok=True)
+        (truth_dir / "ground_truth.json").write_text(json.dumps(
+            {"events": [], "propagation": [], "counterfactual": {"gap_abs": 0}}))
+        (truth_dir / "counterfactual_daily.csv").write_text("by,date,group\n")
+
+    monkeypatch.setattr(pipeline, "write_ground_truth", fake_truth)
     monkeypatch.setattr(pipeline, "run_checks", lambda conn: [CheckResult("pk", True), CheckResult("fk", True)])
     return calls
 
@@ -55,7 +58,7 @@ def test_run_writes_layout_and_runs_counterfactual(fake_modules):
     res = pipeline.run(_scenario())
     assert fake_modules["simulate"] == ["supplier_delay", "supplier_delay__cf"]
     d = config.RUNS_DIR / res.run_id
-    for f in ["scenario.json", "meta.json", "checks.json", "dataset.sqlite", "_truth/ground_truth.json"]:
+    for f in ["scenario.json", "meta.json", "checks.json", "dataset.sqlite", "_truth/ground_truth.json", "_truth/counterfactual_daily.csv"]:
         assert (d / f).exists(), f
     meta = json.loads((d / "meta.json").read_text())
     assert meta["row_counts"] == {"stores": 2} and meta["n_checks_passed"] == 2

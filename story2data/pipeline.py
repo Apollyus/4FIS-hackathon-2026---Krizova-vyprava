@@ -29,7 +29,7 @@ from story2data.data.build import build_dataset
 from story2data.data.store import open_dataset, write_dataset
 from story2data.data.validate import run_checks
 from story2data.engine.simulate import simulate
-from story2data.evaluation.ground_truth import build_ground_truth
+from story2data.evaluation.ground_truth import write_ground_truth
 from story2data.scenario import Scenario
 from story2data.types import CheckResult, RunResult
 
@@ -82,8 +82,7 @@ def run(scenario: Scenario, force: bool = False) -> RunResult:
 
         dataset = timed("dataset", _dataset)
 
-        truth = timed("ground_truth", build_ground_truth, scenario, baseline, sim, sim_cf)
-        _write_json(tmp_dir / config.TRUTH_SUBDIR / "ground_truth.json", dataclasses.asdict(truth))
+        timed("ground_truth", write_ground_truth, tmp_dir / config.TRUTH_SUBDIR, scenario, baseline, sim, sim_cf)
 
         def _checks():
             conn = open_dataset(tmp_dir)
