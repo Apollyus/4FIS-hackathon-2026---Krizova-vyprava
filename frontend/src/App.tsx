@@ -9,6 +9,7 @@ import InvestigationPage from './pages/InvestigationPage.tsx'
 import LabPage from './pages/LabPage.tsx'
 import ScenarioPage from './pages/ScenarioPage.tsx'
 import { RunStateProvider, useRunState } from './RunState.tsx'
+import ErrorBoundary from './ErrorBoundary.tsx'
 import { api, setMockRun, USE_MOCK } from './api/client.ts'
 
 const NAV = [
@@ -47,6 +48,7 @@ function Shell() {
       </AppShell.Navbar>
       <AppShell.Main>
         {runs.isError&&<Alert color="red" mb="md">Seznam běhů nelze načíst: {runs.error.message}</Alert>}
+        <ErrorBoundary resetKey={pathname}>
         <Routes>
           <Route path="/" element={<Navigate to="/scenario" replace />} />
           <Route path="/scenario" element={<ScenarioPage />} />
@@ -56,6 +58,7 @@ function Shell() {
           <Route path="/agent" element={<AgentPage />} />
           <Route path="*" element={<Alert color="yellow">Tato stránka neexistuje. Vyberte obrazovku v navigaci.</Alert>} />
         </Routes>
+        </ErrorBoundary>
       </AppShell.Main>
     </AppShell>
   )
