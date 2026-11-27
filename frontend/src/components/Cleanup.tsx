@@ -1,4 +1,4 @@
-// Úklid: smazání všech vygenerovaných běhů (s potvrzením).
+// Údržba: smazání všech vygenerovaných běhů (s potvrzením).
 import { Button, Modal } from '@mantine/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Trash2 } from 'lucide-react'
@@ -9,7 +9,7 @@ import { decimal } from '../format.ts'
 import { useRunState } from '../RunState.tsx'
 import { ErrorNote, Note, Panel } from './ui.tsx'
 
-export function CleanupNote({ result }: { result: CleanupResult }) {
+function CleanupNote({ result }: { result: CleanupResult }) {
   if (result.failed.length > 0) {
     return (
       <Note tone="amber" title={`Smazáno běhů: ${result.deleted}, nepodařilo se: ${result.failed.length}`}>
@@ -21,7 +21,7 @@ export function CleanupNote({ result }: { result: CleanupResult }) {
 }
 
 /** Výsledek posledního úklidu. Neleží v komponentě, protože ta se po zrušení výběru běhu založí znovu. */
-export function useCleanupResult() {
+function useCleanupResult() {
   return useQuery<CleanupResult | null>({ queryKey: ['cleanup'], queryFn: () => null, initialData: null, gcTime: Infinity }).data
 }
 
@@ -45,7 +45,7 @@ export default function Cleanup() {
   })
   const close = () => { if (!remove.isPending) { setAsking(false); remove.reset() } }
   return (
-    <Panel icon={Trash2} title="Úklid" subtitle="Smaže všechny vygenerované běhy a jejich exporty. Slepé scénáře pro stránku Agent zůstanou.">
+    <Panel icon={Trash2} title="Údržba" subtitle="Smaže všechny vygenerované běhy a jejich exporty. Slepé scénáře pro stránku Agent zůstanou.">
       {result && <CleanupNote result={result} />}
       <div><Button variant="light" color="red" leftSection={<Trash2 size={14} />} disabled={!count} onClick={() => { remove.reset(); setAsking(true) }}>Smazat vše</Button></div>
       <Modal opened={asking} onClose={close} centered radius="xl" title="Smazat všechny běhy?" withCloseButton={!remove.isPending}>
