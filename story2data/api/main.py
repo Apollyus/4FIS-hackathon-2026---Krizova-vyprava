@@ -233,6 +233,25 @@ def role_views(run_id: str, role: str) -> list[dict]:
         connection.close()
 
 
+class SweepIn(BaseModel):
+    event_id: str
+    field: str                     # parametr události (max_delay_days…) nebo start_day / ramp_days / duration_days
+    values: list[float]
+    seeds: int = 1                 # >1 = opakování s jinou náhodou (pásmo nejistoty)
+
+
+@app.post("/api/runs/{run_id}/sweep")
+def sweep(run_id: str, body: SweepIn) -> dict:
+    """Křivka dopadu v Labu: jedna páka v řadě hodnot, jen simulace (bez datasetu)."""
+    from story2data.data.experiments import sweep as run_sweep
+
+    scenario = Scenario.model_validate(read_json(run_dir(run_id) / "scenario.json", "Scénář běhu"))
+    try:
+        return to_json(run_sweep(scenario, body.event_id, body.field, body.values, body.seeds))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @app.post("/api/runs/{run_id}/chart")
 def ai_chart(run_id: str, body: ChartIn) -> dict:
     from story2data.llm.charts import ChartError, chart_from_text

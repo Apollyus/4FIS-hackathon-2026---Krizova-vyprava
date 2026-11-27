@@ -2,7 +2,7 @@
 // VITE_USE_MOCK=1 -> všechna volání jdou do src/mocks (práce bez backendu).
 import * as mocks from '../mocks/index.ts'
 import type {
-  BlindRun, ChartResult, RoleInfo,
+  BlindRun, ChartResult, RoleInfo, SweepResult,
   AgentRun, BaselineSummary, CompareResult, CounterfactualRow, DecompRow, Findings,
   GroundTruth, GroupBy, Row, RunMeta, RunResult, Scenario, SchemaTable, StoryResult, TableInfo,
 } from './types.ts'
@@ -45,6 +45,8 @@ export const api = {
   views: (): Promise<RoleInfo[]> => (USE_MOCK ? mocks.views() : http('/views')),
   roleViews: (id: string, role: string): Promise<ChartResult[]> =>
     USE_MOCK ? mocks.roleViews(role) : http(`/runs/${encodeURIComponent(id)}/views/${encodeURIComponent(role)}`),
+  sweep: (id: string, body: { event_id: string; field: string; values: number[]; seeds: number }): Promise<SweepResult> =>
+    USE_MOCK ? mocks.sweep(body) : post(`/runs/${encodeURIComponent(id)}/sweep`, body),
   aiChart: (id: string, question: string): Promise<ChartResult> =>
     USE_MOCK ? mocks.aiChart(question) : post(`/runs/${encodeURIComponent(id)}/chart`, { question }),
   blind: (): Promise<BlindRun[]> => (USE_MOCK ? mocks.blind() : http('/blind')),

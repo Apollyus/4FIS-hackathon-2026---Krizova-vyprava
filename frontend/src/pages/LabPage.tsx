@@ -1,14 +1,16 @@
-// Lab – změna síly jedné události → nový běh → srovnání A/B + kontrafaktuál.  Vlastník: David.  Zadání: docs/tasks/03_david_ui.md
-import { Button, Select, Slider, Table } from '@mantine/core'
+// Lab – jeden pokus (libovolná změna událostí → nový běh → srovnání A/B + kontrafaktuál) a křivka dopadu.  Vlastník: David.  Zadání: docs/tasks/03_david_ui.md
+import { Accordion, Button, SegmentedControl, Select, Table } from '@mantine/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChartLine, FlaskConical, Globe, Play, Scale, SlidersHorizontal } from 'lucide-react'
+import { ChartLine, FlaskConical, Globe, Play, Plus, Scale, SlidersHorizontal } from 'lucide-react'
 import { useState } from 'react'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { api } from '../api/client.ts'
-import type { CounterfactualRow, Scenario } from '../api/types.ts'
+import type { CounterfactualRow, Scenario, ScenarioEvent } from '../api/types.ts'
+import EventEditor, { Timeline } from '../components/EventEditor.tsx'
+import ImpactCurve from '../components/ImpactCurve.tsx'
 import { ChartTooltip, Legend, paddedDomain } from '../components/charts.tsx'
 import { Empty, ErrorNote, Loading, Note, PageHeader, Panel } from '../components/ui.tsx'
-import { EVENT_KINDS, entityLabel } from '../events.ts'
+import { EVENT_KINDS } from '../events.ts'
 import { dateLabel, decimal, fullWeeks, integer, money, pct, signedPct, thousands } from '../format.ts'
 import { runTime, scenarioLabel, useNames } from '../names.ts'
 import { useRunState } from '../RunState.tsx'
@@ -16,19 +18,26 @@ import { useRunState } from '../RunState.tsx'
 const metricValue = (name: string, v: number) =>
   /tržb|košík/i.test(name) ? money(v) : /konverz/i.test(name) ? `${pct(v * 100)} %` : /zpoždění/i.test(name) ? `${decimal(v)} dne` : integer(v)
 
-function Experiment({ runId, scenario }: { runId: string; scenario: Scenario }) {
+/** Jeden pokus: upravit libovolnou páku (síla, entita, začátek, náběh, délka, role, přidat/odebrat událost,
+ *  obtížnost) a spustit svět znovu se stejnou náhodou. Výsledek = běh B pro srovnání A/B. */
+function Experiment({ scenario }: { scenario: Scenario }) {
   const queryClient = useQueryClient()
   const { setCompareRunId } = useRunState()
-  const names = useNames(runId)
-  const [eventId, setEventId] = useState(scenario.events[0].event_id)
-  const [changed, setChanged] = useState<number | null>(null)
-  const event = scenario.events.find((e) => e.event_id === eventId) ?? scenario.events[0]
-  const kind = EVENT_KINDS[event.type]
-  const original = Number(event.params[kind.param] ?? kind.initial)
-  const value = changed ?? original
-  const entity = event.params[kind.entity] == null ? entityLabel(event) : names.name(String(event.params[kind.entity]))
+  const [draft, setDraft] = useState<Scenario>(() => structuredClone(scenario))
+  const [openEvent, setOpenEvent] = useState<string | null>(null)
+  const baseline = useQuery({ queryKey: ['baseline', scenario.seed, scenario.company], queryFn: () => api.baseline(scenario) })
+  const changed = JSON.stringify(draft.events) !== JSON.stringify(scenario.events) || draft.difficulty !== scenario.difficulty
+  const update = (change: (s: Scenario) => Scenario) => setDraft((s) => change(s))
+  const addEvent = () => {
+    const used = new Set(draft.events.map((e) => e.event_id))
+    let n = 1
+    while (used.has(`E${n}`)) n++
+    const event: ScenarioEvent = { event_id: `E${n}`, type: 'supplier_delay', role: 'cause', start_day: Math.min(59, draft.period.days - 1), ramp_days: 7, duration_days: null, params: { ...EVENT_KINDS.supplier_delay.defaults } }
+    update((s) => ({ ...s, events: [...s.events, event] }))
+    setOpenEvent(event.event_id)
+  }
   const create = useMutation({
-    mutationFn: () => api.createRun({ ...scenario, events: scenario.events.map((e) => (e.event_id === event.event_id ? { ...e, params: { ...e.params, [kind.param]: value } } : e)) }),
+    mutationFn: () => api.createRun(draft),
     onSuccess: async (result) => {
       await queryClient.invalidateQueries({ queryKey: ['runs'] })
       setCompareRunId(result.run_id)
@@ -36,22 +45,29 @@ function Experiment({ runId, scenario }: { runId: string; scenario: Scenario }) 
   })
   return (
     <>
-      <Panel icon={SlidersHorizontal} title="Co by bylo, kdyby…" subtitle="Změňte sílu jedné události a spusťte svět znovu. Náhoda zůstane stejná, takže rozdíl způsobí jen vaše změna.">
+      <Panel icon={SlidersHorizontal} title="Co by bylo, kdyby…" subtitle="Upravte cokoli na událostech: sílu, kdo je zasažen, začátek, náběh, délku nebo roli. Můžete i přidat nebo odebrat událost. Firma i náhoda zůstanou stejné, takže rozdíl způsobí jen vaše změny."
+        actions={<Button variant="default" size="compact-sm" leftSection={<Plus size={14} />} onClick={addEvent}>Přidat událost</Button>}>
+        {draft.events.length > 0 ? <Timeline scenario={draft} baseline={baseline.data} /> : <p className="body-text">Žádná událost. Přidejte ji a zjistěte, co by v klidném světě způsobila.</p>}
+        {draft.events.length > 0 && (
+          <Accordion variant="separated" chevronPosition="right" value={openEvent} onChange={setOpenEvent}>
+            {draft.events.map((event, index) => (
+              <EventEditor key={event.event_id} event={event} scenario={draft} baseline={baseline.data}
+                onChange={(next) => update((s) => ({ ...s, events: s.events.map((e, i) => (i === index ? next : e)) }))}
+                onRemove={() => update((s) => ({ ...s, events: s.events.filter((_, i) => i !== index) }))} />
+            ))}
+          </Accordion>
+        )}
         <div className="grid-fields">
-          <Select label="Událost k úpravě" allowDeselect={false} value={event.event_id}
-            data={scenario.events.map((e) => ({ value: e.event_id, label: `${EVENT_KINDS[e.type].label}: ${e.params[EVENT_KINDS[e.type].entity] == null ? 'celá síť' : names.name(String(e.params[EVENT_KINDS[e.type].entity]))}` }))}
-            onChange={(id) => { if (id) { setEventId(id); setChanged(null) } }} />
-        </div>
-        <div className="stack tight">
-          <div className="row between">
-            <span className="field-label">{kind.strength} ({entity})</span>
-            <b className="body-text">{value === original ? `${original} ${kind.unit}` : `${original} → ${value} ${kind.unit}`}</b>
-          </div>
-          <Slider aria-label={kind.strength} min={0} max={Math.max(kind.max, original)} value={value} onChange={setChanged} label={(v) => `${v} ${kind.unit}`} />
+          <Select label="Obtížnost (šum v datech)" allowDeselect={false} value={draft.difficulty}
+            data={[{ value: 'easy', label: 'Lehká' }, { value: 'medium', label: 'Střední' }, { value: 'hard', label: 'Těžká' }]}
+            onChange={(v) => v && update((s) => ({ ...s, difficulty: v as Scenario['difficulty'] }))} />
         </div>
         <div className="row between">
-          <span className="hint">{value === original ? 'Posuňte jezdec na jinou hodnotu.' : 'Nový běh trvá asi 20 sekund. Původní data zůstanou.'}</span>
-          <Button leftSection={<Play size={14} />} loading={create.isPending} disabled={value === original} onClick={() => create.mutate()}>Spustit se změnou</Button>
+          <span className="hint">{changed ? 'Nový běh trvá asi 20 sekund. Původní data zůstanou.' : 'Změňte aspoň jednu věc.'}</span>
+          <div className="row">
+            {changed && <Button variant="default" onClick={() => setDraft(structuredClone(scenario))}>Vrátit změny</Button>}
+            <Button leftSection={<Play size={14} />} loading={create.isPending} disabled={!changed} onClick={() => create.mutate()}>Spustit se změnou</Button>
+          </div>
         </div>
       </Panel>
       {create.isPending && <Loading timer title="Simuluji upravený svět" />}
@@ -133,18 +149,25 @@ export default function LabPage() {
   const runs = useQuery({ queryKey: ['runs'], queryFn: api.listRuns })
   const others = (runs.data ?? []).filter((r) => r.run_id !== runId)
   const comparing = !!compareRunId && compareRunId !== runId
+  const [mode, setMode] = useState<'ab' | 'curve'>('ab')
+  const names = useNames(runId)
 
   return (
     <>
-      <PageHeader icon={FlaskConical} title="Lab" subtitle="Experimenty: upravte jednu věc, spusťte svět znovu a porovnejte, co se změnilo." />
+      <PageHeader icon={FlaskConical} title="Lab" subtitle="Experimenty se stejnou firmou a stejnou náhodou: jeden pokus porovná dva světy, křivka dopadu ukáže, jak výsledek roste s pákou." />
       {!runId ? <Empty icon={FlaskConical} title="Není vybraný žádný běh">Vyberte dataset v horní liště.</Empty>
         : run.isError ? <ErrorNote title="Scénář se nepodařilo načíst" error={run.error} onRetry={() => void run.refetch()} />
         : !run.data ? <Loading title="Načítám scénář" />
-        : run.data.scenario.events.length === 0
-          ? <Empty icon={FlaskConical} title="V tomhle běhu se nic nestalo">Není co měnit. Vyberte v horní liště běh, který obsahuje aspoň jednu událost.</Empty>
-          : <Experiment runId={runId} scenario={run.data.scenario} />}
+        : <>
+          <SegmentedControl value={mode} onChange={(v) => setMode(v as 'ab' | 'curve')} w="fit-content"
+            data={[{ value: 'ab', label: 'Jeden pokus (A/B)' }, { value: 'curve', label: 'Křivka dopadu' }]} />
+          {mode === 'ab' ? <Experiment key={runId} scenario={run.data.scenario} />
+            : run.data.scenario.events.length === 0
+              ? <Empty icon={FlaskConical} title="V tomhle běhu se nic nestalo">Křivka potřebuje aspoň jednu událost. Přidejte ji v režimu Jeden pokus, nebo vyberte jiný běh.</Empty>
+              : <ImpactCurve key={runId} runId={runId} scenario={run.data.scenario} names={names.name} />}
+        </>}
 
-      {runId && others.length > 0 && (
+      {mode === 'ab' && runId && others.length > 0 && (
         <div className="row">
           <Select aria-label="Porovnat s během" placeholder="Nebo porovnat s už hotovým během" w={{ base: '100%', sm: 360 }} clearable searchable
             value={comparing ? compareRunId : null} onChange={(id) => setCompareRunId(id ?? '')}
@@ -152,8 +175,8 @@ export default function LabPage() {
           {comparing && <Button variant="default" onClick={() => setCompareRunId('')}>Zrušit porovnání</Button>}
         </div>
       )}
-      {compareRunId && compareRunId === runId && <Note tone="amber" title="Vyšel stejný běh">Se stejnými parametry vznikne tentýž dataset. Zvolte jinou hodnotu.</Note>}
-      {comparing && <Comparison a={runId} b={compareRunId} />}
+      {mode === 'ab' && compareRunId && compareRunId === runId && <Note tone="amber" title="Vyšel stejný běh">Se stejnými parametry vznikne tentýž dataset. Zvolte jinou hodnotu.</Note>}
+      {mode === 'ab' && comparing && <Comparison a={runId} b={compareRunId} />}
     </>
   )
 }

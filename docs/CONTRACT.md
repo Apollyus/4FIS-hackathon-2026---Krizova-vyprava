@@ -130,6 +130,7 @@ from story2data.evaluation.scoring import score             # SHOULD
 | GET | `/views` | `RoleInfo[]` | `data.views.role_list` – role (Obchod, Logistika, Zákaznická péče, Vedení) a jejich grafy |
 | GET | `/runs/{id}/views/{role}` | `ChartResult[]` | `data.views.role_charts` – přednastavené grafy role i s daty (SQL nad dataset.sqlite) |
 | POST | `/runs/{id}/chart` `{question}` | `ChartResult` | `llm.charts.chart_from_text` – graf z textu (AI píše SELECT, read-only, timeout); 503 bez LLM, 422 když selže |
+| POST | `/runs/{id}/sweep` `{event_id, field, values, seeds}` | `SweepResult` | `data.experiments.sweep` – křivka dopadu v Labu: jedna páka v řadě hodnot, jen simulace (bez datasetu), dopad na tržby proti světu bez této události, `seeds>1` = pásmo p10–p90 |
 
 Změna endpointu = změna `api/main.py` + `frontend/src/api/types.ts` + `client.ts` + této tabulky v jednom PR.
 `RunResult.checks` → zelené „13/13 kontrol OK“. Body zlomu v grafech **vždy z `/investigate`**, nikdy z ground truth (kromě „Odhalit pravdu“).

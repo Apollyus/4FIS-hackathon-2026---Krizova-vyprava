@@ -144,3 +144,23 @@ def test_ai_chart_runs_llm_sql_and_repairs_once(tmp_path, monkeypatch):
     r = client.post(f"/api/runs/{rid}/chart", json={"question": "graf"})
     assert r.status_code == 200 and r.json()["title"] == "Tržby" and len(r.json()["rows"]) == 4
     assert "není povolený" in seen[1] or "SELECT" in seen[1]       # druhý pokus dostal chybu prvního
+
+
+def test_sweep_endpoint(tmp_path, monkeypatch):
+    import json
+    from story2data.config import EXAMPLES_DIR
+    monkeypatch.setattr(main.config, "RUNS_DIR", tmp_path)
+    run = tmp_path / "sd"
+    run.mkdir()
+    sc = json.loads((EXAMPLES_DIR / "supplier_delay.json").read_text())
+    sc["period"]["days"] = 60
+    sc["events"][0]["start_day"] = 10
+    (run / "scenario.json").write_text(json.dumps(sc))
+    (run / "meta.json").write_text(json.dumps({"run_id": "sd"}))
+    r = client.post("/api/runs/sd/sweep", json={"event_id": "E1", "field": "max_delay_days", "values": [0, 8], "seeds": 2})
+    assert r.status_code == 200, r.text
+    pts = r.json()["points"]
+    assert pts[0]["impact_pct"]["p50"] == 0 and pts[1]["impact_pct"]["p50"] < 0        # bez zpoždění žádný dopad
+    assert pts[1]["metrics"]["stockout_days"] > pts[0]["metrics"]["stockout_days"]
+    bad = client.post("/api/runs/sd/sweep", json={"event_id": "E1", "field": "supplier_id", "values": [1, 2]})
+    assert bad.status_code == 422
