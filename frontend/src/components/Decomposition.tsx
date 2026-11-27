@@ -1,4 +1,4 @@
-// Rozklad tržeb: návštěvnost × konverze × průměrný košík. Zasažené skupiny modře, ostatní šedě.
+// Rozklad tržeb: návštěvnost × konverze × průměrný košík. Každá skupina má svou barvu; se zlomem výrazně, ostatní slabě.
 import { SegmentedControl } from '@mantine/core'
 import { useQuery } from '@tanstack/react-query'
 import { Split } from 'lucide-react'
@@ -8,7 +8,7 @@ import { api } from '../api/client.ts'
 import type { DecompRow, GroupBy } from '../api/types.ts'
 import { compact, dateLabel, integer, money, pct } from '../format.ts'
 import type { useNames } from '../names.ts'
-import { ChartTooltip, Legend, paddedDomain } from './charts.tsx'
+import { ChartTooltip, Legend, paddedDomain, SERIES_COLORS } from './charts.tsx'
 import { ErrorNote, Loading, Note, Panel } from './ui.tsx'
 
 const VIEWS: { value: GroupBy; label: string }[] = [
@@ -32,8 +32,14 @@ export default function Decomposition({ runId, affected, names }: { runId: strin
   const byKey = new Map<string, DecompRow>(rows.map((row) => [`${row.period}~${row.group}`, row]))
   const hit = groups.filter((group) => affected.has(group))
   const selected = groups.includes(focus) ? focus : ''
-  const highlighted = (group: string) => (selected ? group === selected : affected.has(group))
-  const color = (group: string) => (by === 'total' ? 'var(--series-1)' : highlighted(group) ? 'var(--accent-ink)' : 'var(--series-muted)')
+  const highlighted = (group: string) => (selected ? group === selected : !hit.length || affected.has(group))
+  // barva patří skupině (pevné pořadí, stejná ve všech grafech, tlačítkách i legendě); při > 8 skupinách
+  // dostanou barvu nejdřív skupiny se zlomem, zbytek je šedý „Ostatní“ (barvy se necyklí)
+  const colored = groups.length <= SERIES_COLORS.length ? groups
+    : [...hit, ...groups.filter((g) => !affected.has(g))].slice(0, SERIES_COLORS.length).sort()
+  const groupColor = new Map(colored.map((group, i) => [group, SERIES_COLORS[i]]))
+  const color = (group: string) => (by === 'total' ? 'var(--series-1)' : groupColor.get(group) ?? 'var(--series-muted)')
+  const anyMuted = groups.some((group) => !groupColor.has(group))
   // zvýrazněné čáry se kreslí poslední, aby ležely nahoře
   const drawOrder = [...groups].sort((a, b) => Number(highlighted(a)) - Number(highlighted(b)))
 
@@ -46,11 +52,12 @@ export default function Decomposition({ runId, affected, names }: { runId: strin
         : <>
           {by !== 'total' && (
             <div className="row" role="group" aria-label="Zvýraznit skupinu">
-              <span className="hint">{hit.length ? 'Modře jsou skupiny se zjištěným zlomem. Kliknutím zvýrazníte jednu:' : 'V tomto členění není zlom. Kliknutím zvýrazníte skupinu:'}</span>
+              <span className="hint">{hit.length ? 'Výrazně jsou skupiny se zjištěným zlomem, ostatní slabě. Kliknutím zvýrazníte jednu:' : 'V tomto členění není zlom. Kliknutím zvýrazníte skupinu:'}</span>
               {groups.map((group) => (
                 <button type="button" key={group} className="pill" aria-pressed={selected === group} onClick={() => setFocus(selected === group ? '' : group)}>
-                  {affected.has(group) && <i className="dot" style={{ background: 'var(--accent-ink)' }} aria-label="se zlomem" />}
+                  <i className="dot" style={{ background: color(group) }} aria-hidden />
                   {names.name(group)}
+                  {affected.has(group) && <span className="hint" aria-label="se zlomem"> · zlom</span>}
                 </button>
               ))}
             </div>
@@ -73,7 +80,8 @@ export default function Decomposition({ runId, affected, names }: { runId: strin
                     <Tooltip content={<ChartTooltip format={metric.value} title={(period) => `týden od ${dateLabel(period)}`} />} />
                     {drawOrder.map((group) => (
                       <Line key={group} dataKey={group} name={names.name(group)} stroke={color(group)}
-                        strokeWidth={by === 'total' || highlighted(group) ? 2 : 1.25} dot={false} isAnimationActive={false} />
+                        strokeWidth={by === 'total' || highlighted(group) ? 2.25 : 1.25}
+                        strokeOpacity={by === 'total' || highlighted(group) ? 1 : 0.35} dot={false} isAnimationActive={false} />
                     ))}
                   </LineChart>
                 </ResponsiveContainer>
@@ -81,7 +89,8 @@ export default function Decomposition({ runId, affected, names }: { runId: strin
             )
           })}
           <div className="row between">
-            {by !== 'total' && <Legend items={[{ label: selected ? names.name(selected) : 'Se zlomem', color: 'var(--accent-ink)' }, { label: 'Ostatní', color: 'var(--series-muted)' }]} />}
+            {by !== 'total' && <Legend items={[...colored.map((group) => ({ label: names.name(group), color: color(group) })),
+              ...(anyMuted ? [{ label: 'Ostatní', color: 'var(--series-muted)' }] : [])]} />}
             <span className="hint">Osy nezačínají od nuly, aby byla změna vidět.</span>
           </div>
         </>}
