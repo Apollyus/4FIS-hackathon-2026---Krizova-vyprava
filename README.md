@@ -16,7 +16,7 @@ Zadání FIS: [`docs/ZADANI_FIS.md`](docs/ZADANI_FIS.md) · Rozhodnutí a scope:
 |---|---|---|---|
 | **Michael Kříž** | Simulační engine | `story2data/engine/` | [`docs/tasks/01_michael_engine.md`](docs/tasks/01_michael_engine.md) |
 | **Michal Kozumplík** | Data + LLM interpreter | `story2data/data/`, `story2data/llm/`, `data/` | [`docs/tasks/02_michal_data.md`](docs/tasks/02_michal_data.md) |
-| **David Běna** | UI (Streamlit) | `app/` | [`docs/tasks/03_david_ui.md`](docs/tasks/03_david_ui.md) |
+| **David Běna** | UI (React) + tenké REST API | `frontend/`, `story2data/api/` | [`docs/tasks/03_david_ui.md`](docs/tasks/03_david_ui.md) |
 | **Vojta** | Analytika, ground truth, integrace, MCP, pitch | `story2data/analytics/`, `evaluation/`, `pipeline.py`, `mcp_server.py`, `scripts/`, `docs/` | [`docs/tasks/04_vojta_analytics.md`](docs/tasks/04_vojta_analytics.md) |
 
 Kontraktní soubory (`scenario.py`, `types.py`, `schema.py`, `rng.py`, `engine/base.py`, `contracts/`) patří všem – mění se jen po dohodě (viz [`AGENTS.md`](AGENTS.md)).
@@ -42,13 +42,22 @@ Příběh (text) ─▶ LLM interpreter ─▶ Scenario JSON (editovatelný, val
 
 ## Rychlý start
 
+Vše spouštět z kořene repa.
+
 ```bash
+# backend
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env            # doplň API klíč (bez něj jede fallback na vzorové scénáře)
 pytest -q                        # testy kontraktu – musí vždy projít
 python scripts/run_scenario.py contracts/examples/supplier_delay.json   # po milníku M1
-streamlit run app/Home.py
+uvicorn story2data.api.main:app --reload --port 8000
+
+# frontend (druhý terminál)
+cd frontend && npm install
+cp .env.example .env.local      # VITE_USE_MOCK=1 = jede bez backendu nad mock daty
+npm run dev                      # http://localhost:5173 (/api se proxuje na :8000)
+
 python -m story2data.mcp_server --run runs/<run_id>                     # SHOULD
 ```
 
@@ -62,8 +71,10 @@ story2data/
   llm/         client.py interpreter.py                                                                  (Michal)
   analytics/   decomposition.py changepoint.py investigate.py counterfactual.py                          (Vojta)
   evaluation/  ground_truth.py scoring.py teaching_pack.py                                               (Vojta)
+  analytics/compare.py                                                                                   (Vojta)
   pipeline.py  mcp_server.py  config.py                                                                  (Vojta)
-app/           Home.py pages/1_Scenar … 5_Agent.py mock.py                                               (David)
+  api/main.py  FastAPI – tenká vrstva nad kontraktem pro frontend                                        (David)
+frontend/      React + Vite + TS: src/api (typy, klient), src/mocks, src/pages, src/components            (David)
 contracts/examples/   vzorové scénáře (supplier_delay, price_war, no_event, combo)
 data/          statická data (šablony textů stížností)                                                   (Michal)
 scripts/       run_scenario.py make_blind_set.py                                                         (Vojta)
@@ -77,9 +88,11 @@ runs/          výstupy běhů (gitignored)
 | Čas | Milník | Co musí platit |
 |---|---|---|
 | H0–H1 | **M0 Setup** | všichni přečetli README + CONTRACT + svoje zadání, venv běží, `pytest` zelený |
-| H1–H5 | **M1 Kostra end-to-end** | `run_scenario.py supplier_delay.json` vyrobí dataset.sqlite (bez šumu stačí), UI ukáže graf tržeb z reálných dat |
-| H5–H10 | **M2 MUST hotovo (feature freeze MUST)** | obě mechaniky, kontrafaktuál, rozklad + detekce zlomu, 13 kontrol zelených, LLM interpreter, všechny 4 MUST obrazovky |
+| H1–H5 | **M1 Kostra end-to-end** | `run_scenario.py supplier_delay.json` vyrobí dataset.sqlite (bez šumu stačí), frontend ukáže graf tržeb z reálných dat přes API |
+| H5–H10 | **M2 MUST hotovo (feature freeze MUST)** | obě mechaniky, kontrafaktuál, rozklad + detekce zlomu, 13 kontrol zelených, LLM interpreter, všechny 4 MUST obrazovky v Reactu |
 | H10–H14 | **M3 SHOULD** | MCP + test naslepo, výukový balíček, faktury/NPS, obtížnost – vybrat 2–3, které fungují |
 | H14–H18 | **M4 Demo** | žádné nové funkce; ladění, nacachované běhy, nácvik, záložní video |
+
+Git: každý na vlastní větvi `<jmeno>/<feature>`, do `main` **jen přes Pull Request** (detail v `AGENTS.md` §3).
 
 Spánek: střídat se po dvojicích (např. 2 lidi 01–04, 2 lidi 04–07), nikdy nespí oba lidé ze stejné dvojice závislostí (Michael+Michal).

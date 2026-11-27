@@ -24,7 +24,7 @@ Na pódiu vždy: *„Známe pravdu světa, který jsme vytvořili“* – ne tvr
 4. **Náhoda = funkce (seed, stream, den)** s pevným tvarem polí → kontrafaktuál a diff jsou čisté.
 5. **Ground truth oddělený** v `_truth/`. Analytika a agent ho nikdy nevidí.
 6. **Kontroly konzistence jen nad exportovaným SQLite**, nezávisle na enginu.
-7. **Streamlit**, vše v Pythonu (žádné REST API, žádný React).
+7. **React (Vite + TS) + FastAPI.** API je tenká vrstva bez logiky; frontend od H0 jede nad mock daty se stejnými tvary.
 8. LLM poskytovatel přepínatelný přes `.env`; bez LLM jede fallback na vzorové scénáře.
 
 ## Dvě zrcadlové mechaniky (+ falešná stopa)
@@ -54,7 +54,7 @@ Pozor (slajd do pitche): kvůli substituci naivní srovnání kategorií efekt *
 | MUST | LLM interpreter se statusem a fallbackem | Michal |
 | MUST | Pipeline + kontrafaktuál + ground truth + cache | Vojta |
 | MUST | Rozklad tržeb + detekce zlomu + vyšetřování (hypotézy) | Vojta |
-| MUST | UI: Scénář, Data (+ER, kontroly), Vyšetřování, Lab (diff + kontrafaktuál) | David |
+| MUST | REST API (FastAPI) + React UI: Scénář, Data (+ER, kontroly), Vyšetřování, Lab (diff + kontrafaktuál) | David |
 | SHOULD | MCP server + agent naslepo (4 scénáře) + skóre | Vojta (UI stránka David) |
 | SHOULD | Výukový balíček (zadání student / řešení učitel) | Vojta |
 | SHOULD | Úroveň obtížnosti (šum, falešná stopa), faktury s dobropisy, NPS | Michael / Michal |

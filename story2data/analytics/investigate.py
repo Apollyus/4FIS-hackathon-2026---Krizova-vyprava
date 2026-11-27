@@ -22,6 +22,7 @@ class Findings:
     localized: list[Changepoint] = field(default_factory=list)
     mechanisms: list[Changepoint] = field(default_factory=list)
     hypotheses: list[dict] = field(default_factory=list)   # {cause, entity, support: [...], against: [...], score}
+    series: dict[str, list[dict]] = field(default_factory=dict)  # "metric|group" -> [{date, value}] pro grafy mechanismu
 
 
 def investigate(conn: sqlite3.Connection) -> Findings:

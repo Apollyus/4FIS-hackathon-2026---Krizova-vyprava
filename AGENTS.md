@@ -7,7 +7,7 @@ Máme ~18 hodin. Cílem je funkční demo pro porotu FIS, ne dokonalý software.
 
 1. Přečti v tomto pořadí: `README.md` → `docs/PLAN.md` → `docs/CONTRACT.md` → své zadání v `docs/tasks/`.
 2. Zeptej se svého člověka, za koho pracuješ (Michael / Michal / David / Vojta), pokud to není jasné.
-3. Spusť `pytest -q`. Musí být zelený, než cokoli pushneš.
+3. Spusť `pytest -q` (a u frontendu `npm run build` ve `frontend/`). Musí projít, než otevřeš PR.
 
 ## 1. Vlastnictví souborů (nejdůležitější pravidlo)
 
@@ -15,7 +15,7 @@ Máme ~18 hodin. Cílem je funkční demo pro porotu FIS, ne dokonalý software.
 |---|---|---|
 | `story2data/engine/**` (kromě `base.py`) | Michael | číst |
 | `story2data/data/**`, `story2data/llm/**`, `data/**` | Michal | číst |
-| `app/**` | David | číst |
+| `frontend/**`, `story2data/api/**` | David | číst |
 | `story2data/analytics/**`, `story2data/evaluation/**`, `pipeline.py`, `mcp_server.py`, `config.py`, `scripts/**`, `docs/**` | Vojta | číst; navrhnout změnu |
 | **KONTRAKT:** `scenario.py`, `types.py`, `schema.py`, `rng.py`, `engine/base.py`, `contracts/**`, `tests/test_contract.py` | všichni | měnit jen po dohodě (viz §2) |
 | `tests/test_<modul>.py` | vlastník modulu | – |
@@ -32,17 +32,25 @@ Kontrakt = tvary dat mezi moduly. Změna rozbije ostatní. Postup:
 
 Přidat **nový volitelný** sloupec / pole / stream je OK bez schůze (jen oznámit). Přejmenovat nebo odebrat – vždy dohoda.
 
-## 3. Git
+## 3. Git – vlastní větev + Pull Request (povinné)
 
-- Pracuj na větvi `<jmeno>/<feature>` (např. `michael/supplier-delay`), **mergeuj do `main` často** (každou 1–2 h, jakmile něco funguje). Malé PR / přímý merge po zeleném `pytest`. Nečekat na review, kromě změn kontraktu.
-- Před pushem: `git pull --rebase origin main && pytest -q`.
-- Commity: `engine: …`, `data: …`, `ui: …`, `analytics: …`, `contract: …`, `docs: …`.
-- Nikdy necommituj `.env`, `runs/`, API klíče, velké soubory.
-- `main` musí být vždy spustitelný (může obsahovat `NotImplementedError`, ale ne syntax error ani rozbitý import).
+- **Nikdy nepushuj přímo do `main`.** Každý člověk (a jeho agent) pracuje na vlastní větvi `<jmeno>/<feature>`,
+  např. `michael/supplier-delay`, `michal/baseline`, `david/investigation-page`, `vojta/pipeline`.
+- Do `main` se dostane jen přes **Pull Request** na GitHubu (`gh pr create --base main`).
+- PR malé a časté: jakmile něco funguje (ideálně každé 1–2 h). Velký PR na konci = konflikty a ztracený čas.
+- Před otevřením PR: `git fetch && git rebase origin/main`, pak `pytest -q` (a `npm run build` ve `frontend/`, pokud jsi na něj sáhl).
+- **Merge:** vlastník PR mergne sám (squash), jakmile prošly testy. Review není nutné – **výjimka: změna kontraktu**
+  (`contract: …`) potřebuje schválení aspoň jednoho dotčeného člověka.
+- Popis PR: co dělá, jak to ověřit, jestli mění kontrakt, co blokuje ostatní. Agent PR otevře, člověk ho potvrdí.
+- Po merge oznam v týmovém chatu, ať si ostatní udělají `git pull --rebase origin main` do své větve.
+- Commity: `engine: …`, `data: …`, `api: …`, `ui: …`, `analytics: …`, `contract: …`, `docs: …`.
+- Nikdy necommituj `.env`, `.env.local`, `runs/`, `node_modules/`, API klíče, velké soubory.
+- `main` musí být vždy spustitelný (může obsahovat `NotImplementedError`, ale ne syntax error, rozbitý import ani rozbitý `npm run build`).
+- Doporučení pro Vojtu: v GitHubu zapnout branch protection na `main` (Require a pull request before merging).
 
 ## 4. Technické zásady (platí pro všechny)
 
-- Python 3.11+, numpy/pandas, typy (type hints), dataclasses/pydantic dle kontraktu.
+- Backend: Python 3.11+, numpy/pandas, type hints, dataclasses/pydantic dle kontraktu. Frontend: React + TypeScript (strict), Mantine, TanStack Query, Recharts, React Flow.
 - **Náhoda jen přes `story2data.rng.gen(seed, stream, *keys)`**, s pevným tvarem losovaných polí. Žádné `np.random.seed`, `random.random()` apod.
 - **Analytika a MCP nikdy nečtou `runs/<id>/_truth/`.** Body zlomu se v UI kreslí z detekce, ne ze scénáře.
 - Vektorizuj. Smyčka jen přes dny, ne přes prodejny/produkty/zákazníky. Demo běh < 5 s.
@@ -62,4 +70,4 @@ Přidat **nový volitelný** sloupec / pole / stream je OK bez schůze (jen ozn�
 
 - Funguje na vzorových scénářích `contracts/examples/*.json`.
 - Má aspoň jeden test nebo spustitelnou ukázku.
-- `pytest -q` zelený, mergnuto do `main`, člověk to oznámil týmu.
+- `pytest -q` (a `npm run build`) zelený, PR mergnutý do `main`, člověk to oznámil týmu.

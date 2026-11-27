@@ -1,0 +1,137 @@
+// TypeScript zrcadlo kontraktu (docs/CONTRACT.md §7). Měnit jen spolu s backendem (story2data/api/main.py).
+
+export type EventType = 'supplier_delay' | 'competitor_price_war' | 'marketing_campaign'
+
+export interface ScenarioEvent {
+  event_id: string
+  type: EventType
+  role: 'cause' | 'decoy'
+  start_day: number
+  ramp_days: number
+  duration_days: number | null
+  params: Record<string, string | number | null>
+}
+
+export interface Scenario {
+  scenario_id: string
+  seed: number
+  period: { start: string; days: number }
+  scale: 'demo' | 'full'
+  difficulty: 'easy' | 'medium' | 'hard'
+  company: {
+    name: string
+    n_regions: number
+    n_stores: number
+    n_suppliers: number
+    n_categories: number
+    n_products: number
+    n_customers: number
+  }
+  events: ScenarioEvent[]
+  interpretation: {
+    status: 'supported' | 'partial' | 'unsupported'
+    source_text: string
+    notes: string[]
+    unsupported_parts: string[]
+  }
+}
+
+export interface BaselineSummary {
+  regions: { region_id: string; name: string }[]
+  categories: { category_id: string; name: string; price_sensitivity: string }[]
+  suppliers: { supplier_id: string; name: string; category_ids: string[] }[]
+  stores: { store_id: string; name: string; region_id: string }[]
+}
+
+export interface CheckResult { name: string; passed: boolean; detail: string }
+
+export interface RunResult {
+  run_id: string
+  checks: CheckResult[]
+  timings: Record<string, number>
+}
+
+export interface RunMeta {
+  run_id: string
+  scenario_id: string
+  created: string
+  seed: number
+  scale: string
+  timings: Record<string, number>
+  row_counts: Record<string, number>
+}
+
+export interface SchemaTable {
+  layer: 'dim' | 'master' | 'event' | 'derived'
+  priority: 'MUST' | 'SHOULD'
+  pk: string[]
+  columns: Record<string, string>
+  fks: Record<string, string> // sloupec -> "tabulka.sloupec"
+}
+
+export interface TableInfo { name: string; layer: SchemaTable['layer']; rows: number }
+
+export type Row = Record<string, string | number | null>
+
+export type GroupBy = 'total' | 'region' | 'store' | 'category' | 'region_category'
+
+export interface DecompRow {
+  period: string
+  group: string
+  revenue: number
+  visitors: number
+  transactions: number
+  conversion: number
+  avg_basket: number
+}
+
+export interface Changepoint {
+  metric: string
+  group: string
+  date: string
+  direction: 'down' | 'up'
+  magnitude_pct: number
+  score: number
+}
+
+export interface Hypothesis {
+  cause: string
+  entity: string | null
+  support: string[]
+  against: string[]
+  score: number
+}
+
+export interface Findings {
+  symptom: Changepoint | null
+  localized: Changepoint[]
+  mechanisms: Changepoint[]
+  hypotheses: Hypothesis[]
+  series: Record<string, { date: string; value: number }[]> // doplňkové řady pro grafy mechanismu, klíč = "metric|group"
+}
+
+export interface GroundTruth {
+  events: Record<string, unknown>[]
+  propagation: Record<string, unknown>[]
+  counterfactual: Record<string, unknown>
+}
+
+export interface CounterfactualRow {
+  date: string
+  group: string
+  revenue_actual: number
+  revenue_cf: number
+  gap_abs: number
+  gap_pct: number
+}
+
+export interface CompareResult {
+  metrics: { name: string; a: number; b: number; diff: number; diff_pct: number }[]
+  revenue: { period: string; a: number; b: number }[]
+}
+
+export interface AgentRun {
+  log: { ts: string; tool: string; args: Record<string, unknown>; result_preview: string }[]
+  answer: Record<string, unknown> | null
+  score: { total: number; breakdown: Record<string, number>; notes: string[] } | null
+}

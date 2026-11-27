@@ -17,7 +17,8 @@ Scenario + SimResult + SimResult_cf ──(Vojta: evaluation.ground_truth)──
 dataset.sqlite ──(Michal: data.validate.run_checks)──▶ checks.json
 dataset.sqlite ──(Vojta: analytics.*)──▶ rozklad tržeb, body zlomu, hypotézy   ◀── NIKDY nečte _truth/
                                     ──(Vojta: mcp_server)──▶ AI agent       ◀── NIKDY nevidí _truth/
-celé orchestruje Vojta: pipeline.run(scenario) -> RunResult;  UI (David) volá jen pipeline + analytics
+celé orchestruje Vojta: pipeline.run(scenario) -> RunResult
+REST API (David, story2data/api/main.py) volá jen funkce z §7  ──▶  React frontend (David, frontend/)
 ```
 
 ## 2. Scénář (`story2data/scenario.py`)
@@ -86,20 +87,45 @@ runs/<run_id>/
 
 Kontroly píše Michal, **reviewuje Vojta** (nezávislost na autorovi enginu).
 
-## 7. API pro UI (David volá jen tohle)
+## 7. API pro frontend
+
+### 7a. Python funkce, které volá `story2data/api/main.py` (nic jiného)
 
 ```python
 from story2data.pipeline import run, list_runs              # run(scenario, force=False) -> RunResult
 from story2data.llm.interpreter import interpret            # interpret(text, baseline, base=None) -> Scenario
-from story2data.data.baseline import build_baseline         # pro interpret() a pro popis firmy v UI
+from story2data.data.baseline import build_baseline         # pro interpret() a selectboxy v UI
 from story2data.data.store import open_dataset              # read-only sqlite3.Connection
 from story2data.schema import TABLES                        # ER diagram, vrstvy tabulek
 from story2data.analytics.decomposition import decompose    # -> [period, group, revenue, visitors, transactions, conversion, avg_basket]
-from story2data.analytics.investigate import investigate    # -> Findings(symptom, localized, mechanisms, hypotheses)
+from story2data.analytics.investigate import investigate    # -> Findings(symptom, localized, mechanisms, hypotheses, series)
 from story2data.analytics.counterfactual import counterfactual_series  # -> [date, group, revenue_actual, revenue_cf, gap_abs, gap_pct]
+from story2data.analytics.compare import compare_runs       # -> {metrics: [...], revenue: [...]}
 from story2data.evaluation.scoring import score             # SHOULD
 ```
-`RunResult.checks` → zelené „13/13 kontrol OK“. Body zlomu v grafech **vždy z `investigate()`**, nikdy z ground truth (kromě tlačítka „Odhalit pravdu“).
+
+### 7b. REST endpointy (FastAPI, prefix `/api`; TS typy ve `frontend/src/api/types.ts`)
+
+| Metoda | Cesta | Vrací (TS typ) | Volá |
+|---|---|---|---|
+| GET | `/examples` | `Scenario[]` | `contracts/examples/*.json` |
+| POST | `/baseline` (body: Scenario) | `BaselineSummary` | `build_baseline` |
+| POST | `/interpret` `{text, base?}` | `Scenario` | `interpret` |
+| POST | `/runs` `{scenario, force}` | `RunResult` | `pipeline.run` |
+| GET | `/runs` | `RunMeta[]` | `list_runs` |
+| GET | `/runs/{id}` | `{meta, scenario, checks}` | soubory runu |
+| GET | `/schema` | `Record<string, SchemaTable>` | `TABLES` |
+| GET | `/runs/{id}/tables` | `TableInfo[]` | dataset.sqlite |
+| GET | `/runs/{id}/tables/{name}?limit&offset` | `Row[]` | dataset.sqlite (název ověřit proti TABLES) |
+| GET | `/runs/{id}/decompose?by&freq` | `DecompRow[]` | `decompose` |
+| GET | `/runs/{id}/investigate` | `Findings` | `investigate` |
+| GET | `/runs/{id}/truth` | `GroundTruth` | `_truth/ground_truth.json` („Odhalit pravdu“) |
+| GET | `/runs/{id}/counterfactual?by` | `CounterfactualRow[]` | `counterfactual_series` |
+| GET | `/runs/{id}/compare/{other}` | `CompareResult` | `compare_runs` |
+| GET | `/runs/{id}/agent` | `AgentRun` | agent_log.jsonl, agent_answer.json, `score` (SHOULD) |
+
+Změna endpointu = změna `api/main.py` + `frontend/src/api/types.ts` + `client.ts` + této tabulky v jednom PR.
+`RunResult.checks` → zelené „13/13 kontrol OK“. Body zlomu v grafech **vždy z `/investigate`**, nikdy z ground truth (kromě „Odhalit pravdu“).
 
 ## 8. Odpověď agenta / studenta (pro `evaluation/scoring.py`)
 

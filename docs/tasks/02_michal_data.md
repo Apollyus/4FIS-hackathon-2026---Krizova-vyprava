@@ -7,7 +7,7 @@
 Vyrábíš **firmu na začátku** (baseline) a **dataset na konci** (to, co uvidí porota, analytik i agent). Odpovídáš za to, že data vypadají jako z reálné firmy a že sedí na korunu – kontroly konzistence jsou tvoje. Navíc převod textu příběhu na scénář přes LLM.
 
 **Vlastníš:** `story2data/data/` (`baseline.py`, `expand.py`, `build.py`, `validate.py`, `store.py`), `story2data/llm/` (`client.py`, `interpreter.py`), `data/` (šablony textů), `tests/test_data.py`, `tests/test_llm.py`.
-**Spolupracuješ:** s Michaelem (on bere tvoji `Baseline`, ty bereš jeho `SimResult`), s Vojtou (pipeline volá tvoje funkce; reviewuje tvoje kontroly), s Davidem (UI volá `interpret` a `build_baseline`).
+**Spolupracuješ:** s Michaelem (on bere tvoji `Baseline`, ty bereš jeho `SimResult`), s Vojtou (pipeline volá tvoje funkce; reviewuje tvoje kontroly), s Davidem (jeho REST API volá `interpret` a `build_baseline`).
 
 ## Rozhraní (KONTRAKT)
 

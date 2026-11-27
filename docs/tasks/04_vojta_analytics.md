@@ -19,6 +19,8 @@ Do M1 klidně se stuby ostatních – hlavně ať existuje cesta end-to-end a za
 - `changepoint.detect(series, metric, group)`: baseline z prvních ~6 týdnů, z-score + CUSUM, práh pevný. **Nelaď práh podle ground truth** – laď na `no_event` (nesmí najít nic výrazného) a pak ověř na ostatních.
 - `investigate.investigate(conn)`: symptom (zlom v total revenue) → lokalizace (decompose po region/category/store, detect na každé složce, seřadit) → mechanismus (doplňkové řady: podíl nulových zásob, zpoždění dodávek po dodavateli = `delivered_date − promised_date`, index cen konkurence po regionu, kampaně, stížnosti po důvodech) → hypotézy s důkazy pro/proti (např. „kampaň: proběhla 22.2.–7.3., ale návštěvnost se pak vrátila a výpadky zásob nevysvětluje“).
 - `counterfactual.counterfactual_series(run_dir, by)`: z `_truth/counterfactual_daily.csv`.
+- `compare.compare_runs(conn_a, conn_b)`: metriky pro obrazovku Lab (viz docstring).
+- Davidovo REST API volá jen tyhle funkce – tvary výstupů drž přesně podle CONTRACT §7 (a `frontend/src/api/types.ts`).
 
 Cíl: na `supplier_delay` najít konverzi v kategoriích SUP03 a zpoždění SUP03; na `price_war` návštěvnost v REG2 a index cen; na `no_event` nic (nebo jen krátký výkyv kampaně označený jako kampaň).
 
@@ -35,7 +37,7 @@ Cíl: na `supplier_delay` najít konverzi v kategoriích SUP03 a zpoždění SUP
 
 ## 5. Výukový balíček – SHOULD
 
-`teaching_pack.build_teaching_pack(run_dir)`: `zadani_student.md` (jen symptom + popis tabulek), `reseni_ucitel.md` (z ground truth: co/kdy/kde, kontrafaktuální dopad, 3–5 referenčních SQL, poznámka o substituci: naivní srovnání kategorií efekt podhodnotí). Tlačítko v UI dodá David.
+`teaching_pack.build_teaching_pack(run_dir)`: `zadani_student.md` (jen symptom + popis tabulek), `reseni_ucitel.md` (z ground truth: co/kdy/kde, kontrafaktuální dopad, 3–5 referenčních SQL, poznámka o substituci: naivní srovnání kategorií efekt podhodnotí). Tlačítko ve frontendu dodá David.
 
 ## 6. Koordinace a pitch
 

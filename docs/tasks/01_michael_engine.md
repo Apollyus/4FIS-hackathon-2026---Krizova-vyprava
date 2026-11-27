@@ -4,7 +4,7 @@
 
 ## Tvoje role
 
-Jsi **srdce projektu a kritická cesta**. Všechno ostatní (data, analytika, UI) stojí na tom, že `simulate()` vrátí kauzálně správný a deterministický `SimResult`. Kvalita simulace = to, co porota hodnotí („věrohodnost a konzistence“).
+Jsi **srdce projektu a kritická cesta**. Všechno ostatní (data, analytika, frontend) stojí na tom, že `simulate()` vrátí kauzálně správný a deterministický `SimResult`. Kvalita simulace = to, co porota hodnotí („věrohodnost a konzistence“).
 
 **Vlastníš:** `story2data/engine/` (`simulate.py`, `rules.py`, `mechanics/*.py`), `tests/test_engine.py`.
 **Spolupracuješ hlavně s:** Michalem (dává ti `Baseline`, bere od tebe `SimResult`) a Vojtou (ground truth porovnává `sim` vs. `sim_cf`).

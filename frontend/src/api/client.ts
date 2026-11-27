@@ -1,0 +1,46 @@
+// Jediné místo, odkud frontend volá backend. REST kontrakt: docs/CONTRACT.md §7.
+// VITE_USE_MOCK=1 -> všechna volání jdou do src/mocks (práce bez backendu).
+import * as mocks from '../mocks/index.ts'
+import type {
+  AgentRun, BaselineSummary, CompareResult, CounterfactualRow, DecompRow, Findings,
+  GroundTruth, GroupBy, Row, RunMeta, RunResult, Scenario, SchemaTable, TableInfo,
+} from './types.ts'
+
+export const USE_MOCK = import.meta.env.VITE_USE_MOCK === '1'
+
+async function http<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`/api${path}`, {
+    headers: { 'Content-Type': 'application/json' },
+    ...init,
+  })
+  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
+  return res.json() as Promise<T>
+}
+
+const post = <T,>(path: string, body: unknown) => http<T>(path, { method: 'POST', body: JSON.stringify(body) })
+
+export const api = {
+  examples: (): Promise<Scenario[]> => (USE_MOCK ? mocks.examples() : http('/examples')),
+  baseline: (scenario: Scenario): Promise<BaselineSummary> =>
+    USE_MOCK ? mocks.baseline() : post('/baseline', scenario),
+  interpret: (text: string, base?: Scenario): Promise<Scenario> =>
+    USE_MOCK ? mocks.interpret(text) : post('/interpret', { text, base }),
+  createRun: (scenario: Scenario, force = false): Promise<RunResult> =>
+    USE_MOCK ? mocks.createRun() : post('/runs', { scenario, force }),
+  listRuns: (): Promise<RunMeta[]> => (USE_MOCK ? mocks.listRuns() : http('/runs')),
+  run: (id: string): Promise<{ meta: RunMeta; scenario: Scenario; checks: RunResult['checks'] }> =>
+    USE_MOCK ? mocks.run() : http(`/runs/${id}`),
+  schema: (): Promise<Record<string, SchemaTable>> => (USE_MOCK ? mocks.schema() : http('/schema')),
+  tables: (id: string): Promise<TableInfo[]> => (USE_MOCK ? mocks.tables() : http(`/runs/${id}/tables`)),
+  tableRows: (id: string, name: string, limit = 200, offset = 0): Promise<Row[]> =>
+    USE_MOCK ? mocks.tableRows() : http(`/runs/${id}/tables/${name}?limit=${limit}&offset=${offset}`),
+  decompose: (id: string, by: GroupBy = 'total', freq: 'D' | 'W' = 'W'): Promise<DecompRow[]> =>
+    USE_MOCK ? mocks.decompose() : http(`/runs/${id}/decompose?by=${by}&freq=${freq}`),
+  investigate: (id: string): Promise<Findings> => (USE_MOCK ? mocks.investigate() : http(`/runs/${id}/investigate`)),
+  truth: (id: string): Promise<GroundTruth> => (USE_MOCK ? mocks.truth() : http(`/runs/${id}/truth`)),
+  counterfactual: (id: string, by: GroupBy = 'total'): Promise<CounterfactualRow[]> =>
+    USE_MOCK ? mocks.counterfactual() : http(`/runs/${id}/counterfactual?by=${by}`),
+  compare: (a: string, b: string): Promise<CompareResult> =>
+    USE_MOCK ? mocks.compare() : http(`/runs/${a}/compare/${b}`),
+  agent: (id: string): Promise<AgentRun> => (USE_MOCK ? mocks.agent() : http(`/runs/${id}/agent`)),
+}
