@@ -79,6 +79,21 @@ def _mechanism_series(conn: sqlite3.Connection, weeks: set[str]) -> dict[str, di
     }
 
 
+def _complaint_series(conn: sqlite3.Connection, weeks: set[str]) -> dict[str, dict[str, pd.Series]]:
+    """Stížnosti přiřazené entitě hypotézy: „není skladem“ po dodavateli (přes produkt),
+    „drahé“ po regionu (přes prodejnu). Jen pro důkazy v hypotézách, ne do grafů."""
+    return {
+        "complaints_oos": _weekly_series(conn, (
+            "SELECT c.date AS date, p.supplier_id AS grp, COUNT(*) AS v, 1 AS n "
+            "FROM complaints c JOIN products p ON p.product_id = c.product_id "
+            "WHERE c.reason = 'out_of_stock' GROUP BY c.date, p.supplier_id"), weeks, "sum"),
+        "complaints_price": _weekly_series(conn, (
+            "SELECT c.date AS date, s.region_id AS grp, COUNT(*) AS v, 1 AS n "
+            "FROM complaints c JOIN stores s ON s.store_id = c.store_id "
+            "WHERE c.reason = 'price' GROUP BY c.date, s.region_id"), weeks, "sum"),
+    }
+
+
 def _to_points(s: pd.Series) -> list[dict]:
     return [{"date": str(d), "value": round(float(v), 4)} for d, v in s.dropna().items()]
 
@@ -117,6 +132,8 @@ def _supplier_hypotheses(cps, mech, supplier_cats, symptom) -> list[dict]:
         delay, stock = cps.get(("delivery_delay", sup)), cps.get(("stockout_share", sup))
         if delay and delay.direction == "up":
             ev.pro.append((f"Dodávky od {sup} chodí později od {delay.date} (zpoždění {_pct(delay)} oproti normálu).", 0.35))
+        elif sup in mech["delivery_delay"]:
+            ev.con.append((f"Dodávky od {sup} chodí včas; vyprodané zboží může být jen poptávka přelitá od jiného dodavatele.", 0.30))
         if stock and stock.direction == "up":
             ev.pro.append((f"Roste podíl nulových zásob u produktů {sup} od {stock.date}.", 0.25))
         hit = sorted(drop_cats & set(cats))
@@ -124,9 +141,9 @@ def _supplier_hypotheses(cps, mech, supplier_cats, symptom) -> list[dict]:
             ev.pro.append((f"Klesá konverze/tržby v kategoriích dodavatele: {', '.join(hit)}.", 0.30))
         elif drop_cats:
             ev.con.append((f"Pokles tržeb je v kategoriích {', '.join(sorted(drop_cats))}, ne u produktů {sup}.", 0.30))
-        oos = cps.get(("complaints", "out_of_stock"))
+        oos = cps.get(("complaints_oos", sup))
         if oos and oos.direction == "up":
-            ev.pro.append((f"Přibývá stížností „není skladem“ od {oos.date}.", 0.10))
+            ev.pro.append((f"Přibývá stížností „není skladem“ na produkty {sup} od {oos.date}.", 0.10))
         first = min([cp.date for cp in (delay, stock) if cp], default=None)
         if symptom and first and _days_apart(first, symptom.date) > SYMPTOM_LAG_DAYS:
             ev.con.append((f"Zpoždění začalo až {first}, tržby klesaly dřív ({symptom.date}).", 0.20))
@@ -153,9 +170,9 @@ def _price_war_hypotheses(cps, mech, region_prefix_hits) -> list[dict]:
         cats = region_prefix_hits.get(reg, [])
         if cats:
             ev.pro.append((f"Pokles konverze/tržeb v {reg} v kategoriích: {', '.join(cats)}.", 0.15))
-        price = cps.get(("complaints", "price"))
+        price = cps.get(("complaints_price", reg))
         if price and price.direction == "up":
-            ev.pro.append((f"Přibývá stížností na cenu od {price.date}.", 0.15))
+            ev.pro.append((f"Přibývá stížností na cenu v {reg} od {price.date}.", 0.15))
         out.append(ev.as_hypothesis("competitor_price_war", reg))
     return out
 
@@ -237,6 +254,10 @@ def investigate(conn: sqlite3.Connection) -> Findings:
             elif metric in ("competitor_price_index", "complaints"):
                 series[f"{metric}|{group}"] = _to_points(s)   # malé řady (regiony, důvody) dáme vždy
     mechanisms.sort(key=lambda c: -c.score)
+    for metric, groups in _complaint_series(conn, weeks).items():   # jen pro důkazy v hypotézách
+        for group, s in groups.items():
+            if cp := detect(s, metric, group):
+                cps[(metric, group)] = cp
 
     # 4) hypotézy
     pc = pd.read_sql_query("SELECT DISTINCT supplier_id, category_id FROM products", conn)

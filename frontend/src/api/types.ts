@@ -26,6 +26,10 @@ export interface Scenario {
     n_categories: number
     n_products: number
     n_customers: number
+    // kontext z příběhu (null/chybí = výchozí číselníky baseline)
+    regions?: { name: string; store_cities: string[] }[] | null
+    categories?: string[] | null
+    suppliers?: { name: string; categories: string[] }[] | null
   }
   events: ScenarioEvent[]
   interpretation: {

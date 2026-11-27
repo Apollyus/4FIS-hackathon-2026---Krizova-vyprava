@@ -56,6 +56,73 @@ def test_baseline_deterministic(scenario, baseline):
     np.testing.assert_array_equal(baseline.propensity, again.propensity)
 
 
+# ---------------------------------------------------------------- kontext firmy z příběhu
+def _with_company(scenario: Scenario, **company) -> Scenario:
+    return scenario.model_copy(update={"company": scenario.company.model_copy(update=company)})
+
+
+def test_regions_and_stores_from_story(scenario):
+    sc = _with_company(scenario, n_regions=2, n_stores=2, name="Dvě pobočky s.r.o.",
+                       regions=[{"name": "Praha", "store_cities": ["Praha"]},
+                                {"name": "Jižní Morava", "store_cities": ["Brno"]}])
+    sc = Scenario.model_validate(sc.model_dump(mode="json"))
+    b = build_baseline(sc)
+    assert b.regions.values.tolist() == [["REG1", "Praha"], ["REG2", "Jižní Morava"]]
+    assert b.stores[["store_id", "region_id", "city"]].values.tolist() == [["ST01", "REG1", "Praha"], ["ST02", "REG2", "Brno"]]
+    assert b.stores["name"].iloc[1] == "Dvě pobočky Brno"
+
+
+def test_unlisted_stores_fill_regions_with_fewest_stores(scenario):
+    sc = Scenario.model_validate(_with_company(
+        scenario, n_regions=3, n_stores=5,
+        regions=[{"name": "Severní Morava", "store_cities": ["Ostrava", "Ostrava"]}]).model_dump(mode="json"))
+    b = build_baseline(sc)
+    assert b.regions["name"].tolist() == ["Severní Morava", "Praha", "Jižní Morava"]   # zbytek z číselníku
+    assert b.stores["region_id"].value_counts().to_dict() == {"REG1": 2, "REG2": 2, "REG3": 1}
+    assert b.stores["name"].tolist()[:2] == ["Krámek Ostrava", "Krámek Ostrava 2"]
+
+
+def test_categories_from_story_come_first(scenario):
+    sc = Scenario.model_validate(_with_company(scenario, categories=["Alkohol", "Neexistuje", "Nápoje"]).model_dump(mode="json"))
+    names = build_baseline(sc).categories["name"].tolist()
+    assert names[:2] == ["Alkohol", "Nápoje"] and len(names) == sc.company.n_categories and len(set(names)) == len(names)
+
+
+def test_suppliers_from_story_keep_name_and_categories(scenario):
+    sc = Scenario.model_validate(_with_company(
+        scenario, n_suppliers=6, n_categories=6, n_products=60,
+        suppliers=[{"name": "Drogerie a nápoje Vltava s.r.o.", "categories": ["Drogerie", "Nápoje"]},
+                   {"name": "Mlékárna a drogerie Šumava s.r.o.", "categories": ["Mléčné", "Drogerie"]}]).model_dump(mode="json"))
+    b = build_baseline(sc)
+    cat = dict(zip(b.categories["name"], b.categories["category_id"]))
+    assert b.suppliers["name"].tolist()[:2] == ["Drogerie a nápoje Vltava s.r.o.", "Mlékárna a drogerie Šumava s.r.o."]
+    supplied = b.products.groupby("supplier_id")["category_id"].apply(set)
+    assert supplied["SUP01"] == {cat["Drogerie"], cat["Nápoje"]}
+    assert supplied["SUP02"] == {cat["Mléčné"], cat["Drogerie"]}
+    per_cat = b.products.groupby("category_id")["supplier_id"].nunique()
+    assert (per_cat >= 2).all(), per_cat[per_cat < 2]          # substituce funguje i s dodavateli z příběhu
+
+
+@pytest.mark.parametrize("fixed,n_sup,n_cat", [
+    ([[0, 1], [2]], 6, 6), ([[], [2]], 4, 3), ([[0, 1]] * 3, 8, 8), ([], 8, 8), ([[1, 2]], 3, 3)])
+def test_complete_supplier_categories(fixed, n_sup, n_cat):
+    from story2data.data.baseline import complete_supplier_categories
+    res = complete_supplier_categories(fixed, n_sup, n_cat, gen(1, "baseline", 3))
+    assert len(res) == n_sup
+    for k, cs in enumerate(fixed):
+        if cs:
+            assert res[k] == cs, "kategorie z příběhu se nesmí měnit"
+    counts = np.zeros(n_cat, dtype=int)
+    for cs in res:
+        assert 1 <= len(cs) <= 2 and len(set(cs)) == len(cs), cs
+        counts[cs] += 1
+    assert (counts >= 1).all(), "kategorie bez dodavatele"
+    n_free = sum(1 for k in range(n_sup) if k >= len(fixed) or not fixed[k])
+    if 2 * n_free >= int(np.clip(2 - np.bincount([c for cs in fixed for c in cs], minlength=n_cat), 0, None).sum()):
+        assert (counts >= 2).all(), f"volných dodavatelů je dost, a přesto {counts}"
+    assert res == complete_supplier_categories(fixed, n_sup, n_cat, gen(1, "baseline", 3))   # deterministické
+
+
 def test_baseline_columns_match_schema(baseline):
     for t in ("regions", "categories", "stores", "suppliers", "products", "customers"):
         assert list(getattr(baseline, t).columns) == list(schema.TABLES[t]["columns"]), t

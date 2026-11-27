@@ -38,6 +38,18 @@ class Period(BaseModel):
         return self.start + timedelta(days=day)
 
 
+class RegionSpec(BaseModel):
+    """Region podle příběhu. `store_cities` = město každé prodejny v regionu (délka = počet prodejen)."""
+    name: str
+    store_cities: list[str] = Field(default_factory=list)
+
+
+class SupplierSpec(BaseModel):
+    """Dodavatel podle příběhu. `categories` = názvy kategorií z katalogu baseline („Drogerie“, „Nápoje“)."""
+    name: str
+    categories: list[str] = Field(default_factory=list)
+
+
 class Company(BaseModel):
     name: str = "Krámek s.r.o."
     n_regions: int = Field(4, ge=1, le=8)
@@ -46,6 +58,25 @@ class Company(BaseModel):
     n_categories: int = Field(8, ge=3, le=20)
     n_products: int = Field(120, ge=20, le=1000)
     n_customers: int = Field(6000, ge=100, le=200000)
+    # Volitelný kontext z příběhu. None = výchozí číselníky baseline (podle pořadí a seedu).
+    # Uvedené položky obsadí první REG/CAT/SUP, zbytek doplní baseline jako dřív.
+    regions: Optional[list[RegionSpec]] = None
+    categories: Optional[list[str]] = None
+    suppliers: Optional[list[SupplierSpec]] = None
+
+    @model_validator(mode="after")
+    def _check_specs(self) -> "Company":
+        if self.regions is not None:
+            if len(self.regions) > self.n_regions:
+                raise ValueError(f"company.regions má {len(self.regions)} položek, ale n_regions je {self.n_regions}")
+            n_explicit = sum(len(r.store_cities) for r in self.regions)
+            if n_explicit > self.n_stores:
+                raise ValueError(f"company.regions uvádí {n_explicit} prodejen, ale n_stores je {self.n_stores}")
+        if self.categories is not None and len(self.categories) > self.n_categories:
+            raise ValueError(f"company.categories má {len(self.categories)} položek, ale n_categories je {self.n_categories}")
+        if self.suppliers is not None and len(self.suppliers) > self.n_suppliers:
+            raise ValueError(f"company.suppliers má {len(self.suppliers)} položek, ale n_suppliers je {self.n_suppliers}")
+        return self
 
 
 class Event(BaseModel):
@@ -116,6 +147,10 @@ class Scenario(BaseModel):
     def content_hash(self) -> str:
         """Deterministický hash obsahu (bez interpretation) – používá se pro run_id a cache."""
         payload = self.model_dump(mode="json", exclude={"interpretation", "scenario_id"})
+        # nevyplněný kontext firmy do hashe nepatří: run_id starších scénářů zůstane stejné
+        for key in ("regions", "categories", "suppliers"):
+            if payload["company"].get(key) is None:
+                payload["company"].pop(key, None)
         raw = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()
         return hashlib.sha256(raw).hexdigest()[:8]
 

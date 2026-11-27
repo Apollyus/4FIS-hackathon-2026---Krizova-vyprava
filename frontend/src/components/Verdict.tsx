@@ -44,8 +44,9 @@ const hypothesisTitle = (h: Hypothesis, names: Names) => `${causeLabel(h.cause)}
 function split(finding: Findings) {
   const top = finding.hypotheses[0]
   const nothing = !top || top.cause === 'none'
-  // druhá příčina se stejně silnou shodou (kombinace událostí) patří do verdiktu, ne mezi slabší
-  const also = nothing ? [] : finding.hypotheses.slice(1).filter((h) => h.cause !== 'none' && h.score >= 0.8 && h.cause !== top.cause)
+  // další příčina se stejně silnou shodou (kombinace událostí) patří do verdiktu, ne mezi slabší;
+  // i stejného typu – dva zpožďující dodavatelé nebo cenové války ve dvou regionech jsou dvě příčiny
+  const also = nothing ? [] : finding.hypotheses.slice(1).filter((h) => h.cause !== 'none' && h.score >= 0.8 && h.entity !== top.entity)
   return { top, nothing, also, others: finding.hypotheses.slice(1).filter((h) => !also.includes(h)) }
 }
 
@@ -114,8 +115,7 @@ export default function Verdict({ finding, names }: { finding: Findings; names: 
         {top && <Evidence hypothesis={top} names={names} />}
         {also.map((h) => (
           <div className="stack" key={`${h.cause}-${h.entity}`} style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: 14 }}>
-            <div className="row between"><h2 style={{ fontSize: '1.05rem' }}>Zároveň: {title(h)}</h2><Score value={h.score} strong /></div>
-            <Evidence hypothesis={h} names={names} />
+            <div className="row between"><h2 style={{ fontSize: '1.05rem' }}>Zároveň: {title(h)}</h2><Score value={h.score} strong /></div>            <Evidence hypothesis={h} names={names} />
           </div>
         ))}
       </section>

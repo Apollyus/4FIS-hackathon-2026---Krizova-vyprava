@@ -9,6 +9,17 @@ from story2data import rng, schema
 from story2data.scenario import Scenario
 
 
+def test_company_context_is_optional_and_validated():
+    s = Scenario.load("contracts/examples/supplier_delay.json")
+    assert s.run_id() == "supplier_delay-s42-273ce216"       # nevyplněný kontext nemění run_id (cache)
+    data = s.model_dump(mode="json")
+    data["company"]["regions"] = [{"name": "Praha", "store_cities": ["Praha"]}]
+    assert Scenario.model_validate(data).run_id() != s.run_id()
+    data["company"]["regions"] = [{"name": f"R{i}", "store_cities": []} for i in range(5)]   # n_regions = 4
+    with pytest.raises(ValueError):
+        Scenario.model_validate(data)
+
+
 @pytest.mark.parametrize("path", sorted(glob.glob("contracts/examples/*.json")))
 def test_examples_validate(path):
     s = Scenario.load(path)
