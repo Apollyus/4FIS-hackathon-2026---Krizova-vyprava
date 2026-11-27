@@ -1,13 +1,16 @@
 // Agent – MCP detektiv naslepo: log volání, závěr, skóre (SHOULD).  Vlastník: David.  Zadání: docs/tasks/03_david_ui.md
 // Slepé runy B1..B4 (scripts/make_blind_set.py -> runs/blind/) z GET /api/blind; ID mají tvar "blind/B1-…".
-import { Accordion, Button, CopyButton } from '@mantine/core'
+import { Accordion, Button, CopyButton, SegmentedControl } from '@mantine/core'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, Check, Copy, Eye, FileSearch, Gauge, ScrollText } from 'lucide-react'
+import { Bot, Check, Copy, Eye, FileSearch, Gauge, MessageSquareText, ScrollText } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api/client.ts'
 import AgentRunner from '../components/AgentRunner.tsx'
+import { NoCaseYet, useDemo } from '../components/Demo.tsx'
 import { Empty, ErrorNote, Loading, Note, PageHeader, Panel, Tag } from '../components/ui.tsx'
 import { causeLabel, longDate, pct } from '../format.ts'
+import { runTime, scenarioLabel } from '../names.ts'
+import { useRunState } from '../RunState.tsx'
 
 const SCORE_PART: Record<string, { label: string; max: number }> = {
   cause_type: { label: 'Druh příčiny', max: 30 }, entity: { label: 'Kdo nebo kde', max: 20 }, timing: { label: 'Načasování', max: 15 },
@@ -72,7 +75,7 @@ function Detail({ runId }: { runId: string }) {
     <>
       <AgentRunner runId={runId} status={status} log={log} hasAnswer={!!answer} />
       {answer ? <Panel icon={FileSearch} title="Závěr agenta"><AgentAnswer answer={answer as Answer} /></Panel>
-        : !running && <Empty icon={FileSearch} title="Agent tenhle scénář ještě neřešil">Spusťte ho tlačítkem výše. Stejné nástroje nabízí i MCP server, takže jde připojit i vlastního agenta.</Empty>}
+        : !running && <Empty icon={FileSearch} title="Agent tenhle případ ještě neřešil">Spusťte ho tlačítkem výše. Stejné nástroje nabízí i MCP server, takže jde připojit i vlastního agenta.</Empty>}
       {score && (
         <Panel icon={Gauge} title={`Skóre ${score.total} ze 100`} subtitle="Hodnocení proti skryté pravdě.">
           <div className="stack tight">{Object.entries(score.breakdown).map(([name, value]) => {
@@ -115,29 +118,79 @@ function Detail({ runId }: { runId: string }) {
   )
 }
 
-export default function AgentPage() {
+/** Příběh vybraného případu. Vidí ho jen uživatel – agentovi se neposílá, jinak by dostal řešení. */
+function CaseStory({ runId }: { runId: string }) {
+  const run = useQuery({ queryKey: ['run', runId], queryFn: () => api.run(runId) })
+  const runs = useQuery({ queryKey: ['runs'], queryFn: api.listRuns })
+  const demo = useDemo()
+  if (run.isError) return <ErrorNote title="Případ se nepodařilo načíst" error={run.error} onRetry={() => void run.refetch()} />
+  if (!run.data) return <Loading title="Načítám případ" />
+  const meta = runs.data?.find((item) => item.run_id === runId) ?? run.data.meta
+  const name = demo.data?.run_id === runId ? `Ukázka: ${scenarioLabel(meta.scenario_id)}` : `${scenarioLabel(meta.scenario_id)}, ${runTime(meta)}`
+  const story = run.data.scenario.interpretation.source_text.trim()
+  return (
+    <Panel icon={MessageSquareText} title={name} subtitle="Tenhle příběh vidíte jen vy. Agent dostane pouze data, která z něj vznikla, a musí ho v nich sám najít.">
+      {story ? <blockquote className="story-quote">{story}</blockquote>
+        : <p className="hint">Tento případ nemá uložený text příběhu (byl sestaven z parametrů).</p>}
+    </Panel>
+  )
+}
+
+function CurrentCase() {
+  const { runId } = useRunState()
+  const runs = useQuery({ queryKey: ['runs'], queryFn: api.listRuns })
+  if (!runId) return <NoCaseYet hasRuns={(runs.data?.length ?? 0) > 0} />
+  return (
+    <>
+      <CaseStory key={`story-${runId}`} runId={runId} />
+      <Detail key={runId} runId={runId} />
+    </>
+  )
+}
+
+function BlindSet() {
   const blind = useQuery({ queryKey: ['blind'], queryFn: api.blind })
   const [picked, setPicked] = useState('')
   const selected = picked || blind.data?.[0]?.run_id || ''
+  if (blind.isError) return <ErrorNote title="Slepé scénáře se nepodařilo načíst" error={blind.error} onRetry={() => void blind.refetch()} />
+  if (!blind.data) return <Loading title="Načítám slepé scénáře" />
+  if (blind.data.length === 0) {
+    return (
+      <Empty icon={Bot} title="Slepé scénáře zatím neexistují"
+        action={<CopyButton value={COMMAND}>{({ copied, copy }) => <Button variant="default" leftSection={copied ? <Check size={14} /> : <Copy size={14} />} onClick={copy}>{copied ? 'Zkopírováno' : COMMAND}</Button>}</CopyButton>}>
+        Spusťte v kořeni projektu tento příkaz a potom nad nimi nechte pracovat agenta.
+      </Empty>
+    )
+  }
   return (
     <>
-      <PageHeader icon={Bot} title="Agent" subtitle="AI agent dostane datasety naslepo, bez skryté pravdy, a hledá příčinu. Jeden ze scénářů může být i „nic se nestalo“." />
-      {blind.isError ? <ErrorNote title="Slepé scénáře se nepodařilo načíst" error={blind.error} onRetry={() => void blind.refetch()} />
-        : !blind.data ? <Loading title="Načítám slepé scénáře" />
-        : blind.data.length === 0 ? (
-          <Empty icon={Bot} title="Slepé scénáře zatím neexistují"
-            action={<CopyButton value={COMMAND}>{({ copied, copy }) => <Button variant="default" leftSection={copied ? <Check size={14} /> : <Copy size={14} />} onClick={copy}>{copied ? 'Zkopírováno' : COMMAND}</Button>}</CopyButton>}>
-            Spusťte v kořeni projektu tento příkaz a potom nad nimi nechte pracovat agenta přes MCP.
-          </Empty>
-        ) : <>
-          <div className="tiles">{blind.data.map((run) => (
-            <button type="button" className="tile" key={run.run_id} aria-pressed={run.run_id === selected} onClick={() => setPicked(run.run_id)}>
-              <b>Scénář {run.scenario_id}</b>
-              <span><Tag tone={run.has_answer ? 'green' : 'neutral'}>{run.has_answer ? 'agent odpověděl' : 'čeká na agenta'}</Tag></span>
-            </button>
-          ))}</div>
-          <Detail key={selected} runId={selected} />
-        </>}
+      <p className="hint">Čtyři datasety, u kterých příběh nezná ani divák. Jeden z nich může být i „nic se nestalo“.</p>
+      <div className="tiles">{blind.data.map((run) => (
+        <button type="button" className="tile" key={run.run_id} aria-pressed={run.run_id === selected} onClick={() => setPicked(run.run_id)}>
+          <b>Scénář {run.scenario_id}</b>
+          <span><Tag tone={run.has_answer ? 'green' : 'neutral'}>{run.has_answer ? 'agent odpověděl' : 'čeká na agenta'}</Tag></span>
+        </button>
+      ))}</div>
+      <Detail key={selected} runId={selected} />
+    </>
+  )
+}
+
+export default function AgentPage() {
+  const { runId } = useRunState()
+  const [mode, setMode] = useState('case')
+  // přepnutí případu v záhlaví = agent se přepne na něj, i když byly otevřené slepé scénáře
+  const [followed, setFollowed] = useState(runId)
+  if (followed !== runId) {
+    setFollowed(runId)
+    setMode('case')
+  }
+  return (
+    <>
+      <PageHeader icon={Bot} title="Agent" subtitle="AI agent hledá v datech, co se ve firmě stalo. Pracuje s případem vybraným vpravo nahoře, nebo se slepými scénáři.">
+        <SegmentedControl value={mode} onChange={setMode} data={[{ value: 'case', label: 'Vybraný případ' }, { value: 'blind', label: 'Slepé scénáře' }]} />
+      </PageHeader>
+      {mode === 'case' ? <CurrentCase /> : <BlindSet />}
     </>
   )
 }
