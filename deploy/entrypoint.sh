@@ -12,4 +12,5 @@ if [ ! -f "$S2D_RUNS_DIR/.seeded" ]; then
   ) > "$S2D_RUNS_DIR/seed.log" 2>&1 &
 fi
 
-exec uvicorn story2data.api.main:app --host 0.0.0.0 --port 8000 --workers 2 --proxy-headers
+# Generování velké firmy drží GIL i minuty -> bez delšího healthchecku supervisor worker zabije.
+exec uvicorn story2data.api.main:app --host 0.0.0.0 --port 8000 --workers 2 --timeout-worker-healthcheck 600 --proxy-headers
