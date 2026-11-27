@@ -2,11 +2,12 @@
 import { ActionIcon, AppShell, Badge, Burger, Group, Select, useComputedColorScheme, useMantineColorScheme } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
 import { useQuery } from '@tanstack/react-query'
-import { Bot, Database, FlaskConical, Moon, PenLine, Search, SearchCheck, Settings, Sun } from 'lucide-react'
+import { Bot, Database, FlaskConical, House, Moon, PenLine, Search, SearchCheck, Settings, Sun } from 'lucide-react'
 import { useEffect } from 'react'
-import { Link, NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { Link, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 
 import AgentPage from './pages/AgentPage.tsx'
+import HomePage from './pages/HomePage.tsx'
 import DataPage from './pages/DataPage.tsx'
 import InvestigationPage from './pages/InvestigationPage.tsx'
 import LabPage from './pages/LabPage.tsx'
@@ -19,6 +20,7 @@ import { runTime, scenarioLabel } from './names.ts'
 import { api, setMockRun, USE_MOCK } from './api/client.ts'
 
 const NAV = [
+  { to: '/', label: 'Úvod', icon: House },
   { to: '/scenario', label: 'Scénář', icon: PenLine },
   { to: '/data', label: 'Data', icon: Database },
   { to: '/investigation', label: 'Vyšetřování dat', icon: Search },
@@ -59,7 +61,7 @@ function Shell() {
         <Group h="100%" px="md" justify="space-between" wrap="nowrap" gap="sm">
           <Group gap="sm" wrap="nowrap">
             <Burger opened={menuOpen} onClick={menu.toggle} hiddenFrom="sm" size="sm" aria-label="Menu" />
-            <Link to={{ pathname: '/scenario', search: location.search }} className="brand" onClick={menu.close} aria-label="Story2Data, přejít na Scénář"><span className="icon-square" style={{ width: 30, height: 30 }}><SearchCheck size={17} aria-hidden /></span><Group component="span" visibleFrom="xs">Story2Data</Group></Link>
+            <Link to={{ pathname: '/', search: location.search }} className="brand" onClick={menu.close} aria-label="Story2Data, přejít na úvod"><span className="icon-square" style={{ width: 30, height: 30 }}><SearchCheck size={17} aria-hidden /></span><Group component="span" visibleFrom="xs">Story2Data</Group></Link>
           </Group>
           <Group gap="xs" wrap="nowrap">
             {USE_MOCK && <Badge color="orange" variant="light">Ukázková data</Badge>}
@@ -83,7 +85,7 @@ function Shell() {
         <nav className="nav-list" aria-label="Hlavní navigace">
           {NAV.map(({ to, label, icon: Icon }) => (
             // `search` se zachovává, jinak by se po přepnutí stránky ztratil vybraný běh
-            <NavLink key={to} to={{ pathname: to, search: location.search }} className="nav-item" onClick={menu.close}>
+            <NavLink key={to} to={{ pathname: to, search: location.search }} end={to === '/'} className="nav-item" onClick={menu.close}>
               <Icon size={16} aria-hidden />
               <span>{label}</span>
             </NavLink>
@@ -101,7 +103,7 @@ function Shell() {
               </Empty>
             ) : (
               <Routes>
-                <Route path="/" element={<Navigate to={{ pathname: '/scenario', search: location.search }} replace />} />
+                <Route path="/" element={<HomePage />} />
                 <Route path="/scenario" element={<ScenarioPage />} />
                 <Route path="/data" element={<DataPage key={runId} />} />
                 <Route path="/investigation" element={<InvestigationPage key={runId} />} />

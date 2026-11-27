@@ -654,3 +654,11 @@ body {
 .react-flow__attribution { display: none; }
 .react-flow__controls-button { background: var(--bg-card); border-bottom: 1px solid var(--border-subtle); fill: var(--text-secondary); }
 .react-flow__controls-button:hover { background: var(--bg-card-hover); }
+
+/* ---------- úvod ---------- */
+.home-step {
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 14px;
+}
+.home-step > p { flex: 1; }      /* text pod nadpisem, odkazy vždy dole */
