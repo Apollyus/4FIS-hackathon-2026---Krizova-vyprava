@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 
 import numpy as np
@@ -92,3 +93,292 @@ def test_hidden_params_shapes_and_ranges(baseline):
 def test_summary_for_llm(baseline):
     text = summary_for_llm(baseline)
     assert "SUP03" in text and "REG2" in text
+
+
+# ---------------------------------------------------------------- store.py
+from story2data.data.store import export_csv, open_dataset, write_dataset  # noqa: E402
+from story2data.types import Dataset  # noqa: E402
+
+
+@pytest.fixture()
+def mini_dataset(baseline, scenario) -> Dataset:
+    """Kmenová data z baseline + pár ručních řádků událostí (NULL customer_id, data jako date)."""
+    st = baseline.stores["store_id"].iloc[0]
+    d0 = scenario.period.start
+    tables = {t: getattr(baseline, t) for t in ("regions", "categories", "stores", "suppliers", "products", "customers")}
+    tables["store_visits_daily"] = pd.DataFrame({"date": [d0, scenario.period.day_to_date(1)],
+                                                 "store_id": [st, st], "visitors": np.array([500, 610])})
+    tables["transactions"] = pd.DataFrame({"transaction_id": ["T0000001", "T0000002"], "date": [d0, d0],
+                                           "store_id": [st, st], "customer_id": ["C00001", None],
+                                           "total_amount": [59.8, 18.9], "n_items": [2, 1]})
+    return Dataset(tables=tables)
+
+
+def test_write_and_read_roundtrip(tmp_path, mini_dataset, scenario):
+    path = write_dataset(tmp_path, mini_dataset)
+    assert path == tmp_path / "dataset.sqlite" and path.exists()
+    assert not (tmp_path / "dataset.sqlite.tmp").exists()
+    conn = open_dataset(tmp_path)
+    names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert set(schema.TABLES) <= names                                   # i prázdné SHOULD tabulky
+    for t, df in mini_dataset.tables.items():
+        cols = [r[1] for r in conn.execute(f"PRAGMA table_info({t})")]
+        assert cols == list(schema.TABLES[t]["columns"]), t
+        assert conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] == len(df), t
+    dates = [r[0] for r in conn.execute("SELECT date FROM store_visits_daily ORDER BY date")]
+    assert dates == [scenario.period.day_to_date(d).isoformat() for d in (0, 1)]
+    assert conn.execute("SELECT COUNT(*) FROM transactions WHERE customer_id IS NULL").fetchone()[0] == 1
+    assert conn.execute("SELECT typeof(visitors) FROM store_visits_daily").fetchone()[0] == "integer"
+    idx = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+    assert {"idx_inventory_daily_product_id", "idx_transactions_date", "idx_transactions_store_id"} <= idx
+    conn.close()
+
+
+def test_open_dataset_is_read_only(tmp_path, mini_dataset):
+    write_dataset(tmp_path, mini_dataset)
+    conn = open_dataset(tmp_path)
+    with pytest.raises(sqlite3.OperationalError):
+        conn.execute("DELETE FROM regions")
+    conn.close()
+    with pytest.raises(FileNotFoundError):
+        open_dataset(tmp_path / "neexistuje")
+
+
+def test_write_rejects_wrong_columns(tmp_path, mini_dataset):
+    bad = dict(mini_dataset.tables)
+    bad["regions"] = bad["regions"].rename(columns={"name": "region_name"})
+    with pytest.raises(ValueError):
+        write_dataset(tmp_path, Dataset(tables=bad))
+    assert not (tmp_path / "dataset.sqlite").exists() and not (tmp_path / "dataset.sqlite.tmp").exists()
+
+
+def test_write_overwrites_existing(tmp_path, mini_dataset):
+    write_dataset(tmp_path, mini_dataset)
+    write_dataset(tmp_path, mini_dataset)   # druhý zápis nesmí spadnout na „table already exists“
+    conn = open_dataset(tmp_path)
+    assert conn.execute("SELECT COUNT(*) FROM transactions").fetchone()[0] == 2
+    conn.close()
+
+
+def test_export_csv(tmp_path, mini_dataset):
+    write_dataset(tmp_path, mini_dataset)
+    out = export_csv(tmp_path)
+    assert {p.stem for p in out.glob("*.csv")} == set(schema.TABLES)
+    tx = pd.read_csv(out / "transactions.csv")
+    assert list(tx.columns) == list(schema.TABLES["transactions"]["columns"]) and len(tx) == 2
+
+
+# ---------------------------------------------------------------- build.py + expand.py
+from story2data.data.build import build_dataset  # noqa: E402
+from story2data.data.expand import expand_complaints, expand_transactions  # noqa: E402
+from story2data.types import SimResult  # noqa: E402
+
+LATENT = {"demand", "lost", "substituted_in"}
+
+
+@pytest.fixture(scope="module")
+def small():
+    """Malý scénář (28 dní, 4 prodejny, 40 produktů) + falešný SimResult podle kontraktu."""
+    sc = Scenario.model_validate({
+        "scenario_id": "small", "seed": 7, "period": {"start": "2026-03-02", "days": 28},
+        "company": {"n_regions": 2, "n_stores": 4, "n_suppliers": 4, "n_categories": 4,
+                    "n_products": 40, "n_customers": 300},
+        "events": [{"event_id": "E1", "type": "marketing_campaign", "role": "decoy", "start_day": 5,
+                    "duration_days": 7, "params": {"region_id": "REG2", "traffic_uplift_pct": 10}}],
+    })
+    b = build_baseline(sc)
+    r = np.random.default_rng(0)
+    D, S, P = sc.period.days, len(b.stores), len(b.products)
+    st, pr = b.stores["store_id"].to_numpy(), b.products["product_id"].to_numpy()
+    visitors = r.poisson(b.store_base_visitors, size=(D, S))
+    wanted = r.poisson(visitors[:, :, None] * b.propensity[None])
+    wanted[3, 0, 5] = 10_000                                                 # vyprodá P0006 v ST01 → výpadek
+    received = np.zeros((D, S, P), dtype=np.int64)
+    received[6, 0, 0] = 20                                                   # dodávka D000001
+    stock = (b.initial_stock * 3).astype(np.int64)                           # bez doobjednávek, ať vydrží
+    arr = {k: np.zeros((D, S, P), dtype=np.int64) for k in ("stock_open", "sold", "stock_close")}
+    for d in range(D):                                                       # konzistentní sklad den po dni
+        arr["stock_open"][d] = stock
+        arr["sold"][d] = np.minimum(wanted[d], stock + received[d])
+        stock = stock + received[d] - arr["sold"][d]
+        arr["stock_close"][d] = stock
+    spd = pd.DataFrame({
+        "day": np.repeat(np.arange(D), S * P), "store_id": np.tile(np.repeat(st, P), D),
+        "product_id": np.tile(pr, D * S), "demand": wanted.ravel(), "sold": arr["sold"].ravel(), "lost": 0,
+        "substituted_in": 0, "stock_open": arr["stock_open"].ravel(), "received": received.ravel(),
+        "stock_close": arr["stock_close"].ravel(), "unit_price": np.tile(b.products["unit_price"], D * S),
+    })
+    spd["revenue"] = (spd["sold"] * spd["unit_price"]).round(2)
+    sim = SimResult(
+        store_product_daily=spd,
+        store_daily=pd.DataFrame({"day": np.repeat(np.arange(D), S), "store_id": np.tile(st, D),
+                                  "visitors": visitors.ravel()}),
+        purchase_orders=pd.DataFrame({"po_id": ["PO000001", "PO000002"], "supplier_id": ["SUP01", "SUP02"],
+                                      "store_id": [st[0], st[1]], "product_id": [pr[0], pr[1]],
+                                      "order_day": [1, 2], "promised_day": [4, 5], "qty_ordered": [20, 30]}),
+        deliveries=pd.DataFrame({"delivery_id": ["D000001"], "po_id": ["PO000001"],
+                                 "delivered_day": [6], "qty_delivered": [20]}),
+        competitor_prices=pd.DataFrame({"day": np.repeat(np.arange(D), 2 * 4),
+                                        "region_id": np.tile(np.repeat(["REG1", "REG2"], 4), D),
+                                        "category_id": np.tile(b.categories["category_id"], D * 2),
+                                        "competitor_price_index": 0.97}),
+        complaints_daily=pd.DataFrame({"day": [6, 6, 10], "store_id": [st[0], st[0], st[2]],
+                                       "product_id": [pr[5], None, None],
+                                       "reason": ["out_of_stock", "service", "price"], "count": [3, 1, 2]}),
+        drivers=pd.DataFrame(columns=["day", "entity_type", "entity_id", "driver", "value"]),
+    )
+    return sc, b, sim
+
+
+@pytest.fixture(scope="module")
+def small_ds(small):
+    return build_dataset(*small)
+
+
+def test_build_dataset_tables_and_columns(small_ds):
+    must = set(schema.tables(priority="MUST"))
+    assert must <= set(small_ds.tables), must - set(small_ds.tables)
+    for name, df in small_ds.tables.items():
+        assert list(df.columns) == list(schema.TABLES[name]["columns"]), name
+        assert not LATENT & set(df.columns), name
+
+
+def test_receipts_match_sold_exactly(small, small_ds):
+    sc, b, sim = small
+    tx, ti = small_ds.tables["transactions"], small_ds.tables["transaction_items"]
+    inv = small_ds.tables["inventory_daily"]
+    got = ti.merge(tx[["transaction_id", "date", "store_id"]], on="transaction_id") \
+        .groupby(["date", "store_id", "product_id"])["qty"].sum()
+    want = inv[inv["sold"] > 0].set_index(["date", "store_id", "product_id"])["sold"]
+    pd.testing.assert_series_equal(got.sort_index(), want.sort_index(), check_names=False)
+
+
+def test_receipts_internally_consistent(small, small_ds):
+    sc, b, sim = small
+    tx, ti = small_ds.tables["transactions"], small_ds.tables["transaction_items"]
+    assert tx["transaction_id"].is_unique and not ti.duplicated(["transaction_id", "line_no"]).any()
+    assert np.allclose(ti["line_amount"], (ti["qty"] * ti["unit_price"]).round(2))
+    price = b.products.set_index("product_id")["unit_price"]
+    assert np.allclose(ti["unit_price"], price.loc[ti["product_id"]].to_numpy())
+    per_tx = ti.groupby("transaction_id").agg(total=("line_amount", "sum"), n=("line_no", "size"))
+    tx_i = tx.set_index("transaction_id")
+    assert np.allclose(tx_i["total_amount"], per_tx.loc[tx_i.index, "total"], atol=0.005)
+    assert (tx_i["n_items"] == per_tx.loc[tx_i.index, "n"]).all() and (tx_i["n_items"] >= 1).all()
+    # návštěvnost >= počet účtenek
+    visits = small_ds.tables["store_visits_daily"].set_index(["date", "store_id"])["visitors"]
+    n_tx = tx.groupby(["date", "store_id"]).size()
+    assert (visits.loc[n_tx.index] >= n_tx).all()
+    # ~3 kusy na účtenku, ~40 % s kartou, zákazník z domovské prodejny
+    assert 2.7 < ti["qty"].sum() / len(tx) < 3.3
+    assert 0.35 < tx["customer_id"].notna().mean() < 0.45
+    home = b.customers.set_index("customer_id")["home_store_id"]
+    loyal = tx.dropna(subset=["customer_id"])
+    assert (home.loc[loyal["customer_id"]].to_numpy() == loyal["store_id"].to_numpy()).all()
+
+
+def test_expand_is_deterministic(small):
+    a_tx, a_ti = expand_transactions(*small)
+    b_tx, b_ti = expand_transactions(*small)
+    pd.testing.assert_frame_equal(a_tx, b_tx)
+    pd.testing.assert_frame_equal(a_ti, b_ti)
+    pd.testing.assert_frame_equal(expand_complaints(*small), expand_complaints(*small))
+
+
+def test_complaints(small, small_ds):
+    c = small_ds.tables["complaints"]
+    assert len(c) == small[2].complaints_daily["count"].sum() and c["complaint_id"].is_unique
+    assert set(c["reason"]) <= {"out_of_stock", "price", "quality", "service"}
+    assert c.loc[c["reason"] == "out_of_stock", "product_id"].notna().all()
+    assert c.loc[c["reason"] != "out_of_stock", "product_id"].isna().all()
+    assert not c["text"].str.contains("{", regex=False).any()
+
+
+def test_complaint_templates_complete():
+    from story2data.data.expand import load_templates
+    t = load_templates()
+    assert set(t) == {"out_of_stock", "price", "quality", "service"}
+    for reason, variants in t.items():
+        assert 15 <= len(variants) <= 20, reason
+        for v in variants:
+            v.format(product_name="X", store_name="Y", days=3)        # žádný neznámý placeholder
+            if reason != "out_of_stock":
+                assert "{product_name}" not in v, v
+
+
+def test_competitor_checks_only_mondays(small_ds):
+    d = pd.to_datetime(small_ds.tables["competitor_price_checks"]["check_date"])
+    assert len(d) and (d.dt.day_of_week == 0).all()
+
+
+def test_marketing_campaigns_from_events(small, small_ds):
+    mc = small_ds.tables["marketing_campaigns"]
+    assert len(mc) == 1 and mc.iloc[0]["campaign_id"] == "CMP0001" and mc.iloc[0]["region_id"] == "REG2"
+    sc = small[0]
+    assert mc.iloc[0]["start_date"] == sc.period.day_to_date(5)
+    assert mc.iloc[0]["end_date"] == sc.period.day_to_date(11)
+
+
+def test_dataset_roundtrip_sqlite(tmp_path, small_ds):
+    write_dataset(tmp_path, small_ds)
+    conn = open_dataset(tmp_path)
+    for name, df in small_ds.tables.items():
+        assert conn.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0] == len(df), name
+    conn.close()
+
+
+def test_with_real_engine(scenario, baseline):
+    """Celý řetězec na skutečném enginu – přeskočí se, dokud engine v main není hotový."""
+    from story2data.engine.simulate import simulate
+    try:
+        sim = simulate(scenario, baseline)
+    except NotImplementedError:
+        pytest.skip("engine zatím není v main")
+    ds = build_dataset(scenario, baseline, sim)
+    assert ds.tables["transaction_items"]["qty"].sum() == sim.store_product_daily["sold"].sum()
+
+
+# ---------------------------------------------------------------- validate.py
+from story2data.data.validate import run_checks  # noqa: E402
+
+
+@pytest.fixture()
+def small_db(tmp_path, small_ds):
+    write_dataset(tmp_path, small_ds)
+    return tmp_path
+
+
+def test_all_checks_pass_on_clean_data(small_db):
+    conn = open_dataset(small_db)
+    res = run_checks(conn)
+    conn.close()
+    assert len(res) == 13
+    assert all(r.passed for r in res), [(r.name, r.detail) for r in res if not r.passed]
+    assert [int(r.name.split(".")[0]) for r in res] == list(range(1, 14))
+
+
+# (číslo kontroly, SQL, které data pokazí) – každá úprava musí shodit PRÁVĚ svou kontrolu
+CORRUPTIONS = [
+    (2, "UPDATE products SET supplier_id = 'SUP99' WHERE product_id = 'P0001'"),
+    (3, "UPDATE deliveries SET delivered_date = '2026-01-01'"),
+    (4, "UPDATE inventory_daily SET stock_close = -1 WHERE date = '2026-03-02' AND store_id = 'ST01' AND product_id = 'P0001'"),
+    (7, "UPDATE transaction_items SET qty = qty + 1, line_amount = (qty + 1) * unit_price "
+        "WHERE transaction_id = 'T0000001' AND line_no = 1"),
+    (8, "UPDATE transactions SET total_amount = total_amount + 1 WHERE transaction_id = 'T0000002'"),
+    (9, "UPDATE transaction_items SET unit_price = unit_price + 1, line_amount = qty * (unit_price + 1) "
+        "WHERE transaction_id = 'T0000003' AND line_no = 1"),
+    (10, "UPDATE store_visits_daily SET visitors = 1 WHERE date = '2026-03-03' AND store_id = 'ST02'"),
+    (11, "UPDATE complaints SET date = '2025-12-31' WHERE complaint_id = 'CPL000001'"),
+    (12, "UPDATE complaints SET reason = 'weather' WHERE complaint_id = 'CPL000002'"),
+]
+
+
+@pytest.mark.parametrize("check_no,sql", CORRUPTIONS, ids=[str(c[0]) for c in CORRUPTIONS])
+def test_check_detects_corruption(small_db, check_no, sql):
+    w = open_dataset(small_db, read_only=False)
+    with w:
+        assert w.execute(sql).rowcount >= 1, "úprava nic nezměnila – test je špatně"
+    w.close()
+    conn = open_dataset(small_db)
+    failed = {int(r.name.split(".")[0]) for r in run_checks(conn) if not r.passed}
+    conn.close()
+    assert check_no in failed, f"kontrola {check_no} chybu nechytila"
