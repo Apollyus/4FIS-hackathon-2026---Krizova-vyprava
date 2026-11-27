@@ -53,7 +53,7 @@ export default function HomePage() {
       <SimpleGrid cols={{ base: 1, md: 2 }}>
         <Panel icon={PlayCircle} title="Prohlédnout hotový případ" subtitle="Nejrychlejší způsob, jak pochopit, co aplikace umí. Nic nepíšete, nic nečekáte.">
           <p className="body-text">
-            Síť 12 prodejen. Od března začne dodavatel FreshFarm dodávat pozdě a ve stejné době běží reklamní kampaň.
+            Síť 12 prodejen. Od března začne jeden z dodavatelů dodávat pozdě a ve stejné době běží reklamní kampaň.
             Podívejte se, jak analýza z dat najde skutečnou příčinu.
           </p>
           <div className="row end">
