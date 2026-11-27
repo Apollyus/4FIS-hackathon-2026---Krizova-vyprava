@@ -85,7 +85,18 @@ def _anthropic(system: str, user: str, schema: dict, model: str, timeout_s: floa
     text = next((b.text for b in resp.content if b.type == "text"), None)
     if text is None:
         raise LLMUnavailable("LLM nevrátilo text")
-    return json.loads(text)
+    return _parse(text)
+
+
+def _parse(text: str) -> dict:
+    """Neplatný JSON = LLM nepoužitelné (→ fallback), ne pád celého požadavku."""
+    try:
+        out = json.loads(text)
+    except json.JSONDecodeError as e:
+        raise LLMUnavailable("LLM vrátilo neplatný JSON") from e
+    if not isinstance(out, dict):
+        raise LLMUnavailable("LLM nevrátilo JSON objekt")
+    return out
 
 
 def _openai(system: str, user: str, schema: dict, model: str, timeout_s: float) -> dict:
@@ -101,6 +112,7 @@ def _openai(system: str, user: str, schema: dict, model: str, timeout_s: float) 
             response_format={"type": "json_schema",
                              "json_schema": {"name": "scenario", "schema": schema, "strict": True}},
         )
-        return json.loads(resp.choices[0].message.content)
+        text = resp.choices[0].message.content
     except openai.OpenAIError as e:
         raise LLMUnavailable(f"OpenAI nedostupné: {e}") from e
+    return _parse(text or "")
