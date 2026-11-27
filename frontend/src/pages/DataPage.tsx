@@ -6,7 +6,6 @@ import { Database, Download, Network, ShieldAlert, ShieldCheck, Table2 } from 'l
 import { useMemo, useState } from 'react'
 import { api } from '../api/client.ts'
 import type { Row, SchemaTable, TableInfo } from '../api/types.ts'
-import Cleanup from '../components/Cleanup.tsx'
 import { Empty, ErrorNote, Loading, Note, PageHeader, Panel, Tag } from '../components/ui.tsx'
 import { decimal, integer } from '../format.ts'
 import { useRunState } from '../RunState.tsx'
@@ -228,8 +227,6 @@ export default function DataPage() {
             : <Schema schema={schema.data} onOpen={open} />}
         </Tabs.Panel>
       </Tabs>
-
-      <Cleanup />
     </>
   )
 }
