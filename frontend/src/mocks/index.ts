@@ -1,6 +1,6 @@
 // Deterministické demo odpovědi odpovídající REST typům. Vlastník: David.
 import type {
-  AgentRun, BaselineSummary, BlindRun, CompareResult, CounterfactualRow, DecompRow, Findings,
+  AgentRun, BaselineSummary, BlindRun, ChartResult, RoleInfo, CompareResult, CounterfactualRow, DecompRow, Findings,
   GroundTruth, Row, RunMeta, RunResult, Scenario, SchemaTable, TableInfo,
 } from '../api/types.ts'
 
@@ -82,3 +82,20 @@ export const truth = (id?:string) => delay<GroundTruth>(id==='B3'||id===NONE_ID?
 export const counterfactual = (id?:string) => delay<CounterfactualRow[]>(weekValues(id).map((w,i)=>{const cf=Math.round(w.revenue*(isNoEvent(id)||i<9?1:isPriceRun(id)?1.12:isLabRun(id)?1.04:1.14));return {date:w.date,group:'total',revenue_actual:w.revenue,revenue_cf:cf,gap_abs:cf-w.revenue,gap_pct:cf?(cf-w.revenue)/cf*100:0}}))
 export const compare = (aId?:string,bId?:string) => { const aWeeks=weekValues(aId),bWeeks=weekValues(bId);const revenue=aWeeks.map((a,index)=>({period:a.date,a:a.revenue,b:bWeeks[index]?.revenue??a.revenue}));const aRevenue=revenue.reduce((sum,row)=>sum+row.a,0),bRevenue=revenue.reduce((sum,row)=>sum+row.b,0);const metrics=[{name:'Tržby',a:aRevenue,b:bRevenue},{name:'Návštěvnost',a:aWeeks.reduce((sum,row)=>sum+row.visitors,0),b:bWeeks.reduce((sum,row)=>sum+row.visitors,0)},{name:'Konverze',a:.26,b:isPriceRun(bId) ? .29 : .28},{name:'Průměrný košík',a:558,b:565},{name:'Dny bez zásob',a:1920,b:810}].map(item=>({name:item.name,a:item.a,b:item.b,diff:item.b-item.a,diff_pct:item.a?(item.b-item.a)/item.a*100:0}));return delay<CompareResult>({metrics,revenue}) }
 export const agent = (id = 'B1') => delay<AgentRun>({log:[{ts:'2026-11-27T18:00:01Z',tool:'query_dataset',args:{sql:id==='B2'?'SELECT region_id, AVG(competitor_price_index) FROM competitor_price_checks GROUP BY region_id':'SELECT supplier_id, AVG(delay_days) FROM deliveries GROUP BY supplier_id'},result_preview:id==='B2'?'REG2: index cen 0.84':'SUP03: 7.8 dne'}],answer:{primary_cause:{type:id==='B2'?'competitor_price_war':id==='B3'?'none':'supplier_delay',entity:id==='B2'?'REG2':id==='B3'?null:'SUP03'},confidence:.84},score:{total:id==='B4'?94:82,breakdown:{cause_type:28,entity:18,timing:13,scope:15,evidence:8},notes:['Důkazy jsou podložené dotazy nad datasetem.']}})
+
+// ---------- grafy na míru (mock) ----------
+const ROLE_MOCK: RoleInfo[] = [
+  { role: 'sales', label: 'Obchod', charts: [{ id: 'm_rev', title: 'Denní tržby podle regionu' }] },
+  { role: 'logistics', label: 'Nákup a logistika', charts: [{ id: 'm_delay', title: 'Průměrné zpoždění dodávek podle dodavatele' }] },
+  { role: 'care', label: 'Zákaznická péče', charts: [{ id: 'm_nps', title: 'NPS celé sítě po týdnech' }] },
+  { role: 'management', label: 'Vedení', charts: [{ id: 'm_store', title: 'Tržby podle prodejny' }] },
+]
+const mockChart = (id: string, title: string, rows: Row[], x: string, y: string[], series: string | null, chart_type: ChartResult['chart_type'], y_label: string): ChartResult =>
+  ({ id, title, description: 'Ukázková data (bez backendu).', chart_type, sql: 'SELECT …', x, y, series, y_label, rows, error: null })
+export const views = () => delay<RoleInfo[]>(ROLE_MOCK)
+export const roleViews = (role: string) => delay<ChartResult[]>(
+  role === 'logistics' ? [mockChart('m_delay', 'Průměrné zpoždění dodávek podle dodavatele', weeks.flatMap((w, i) => ['SUP03', 'SUP05'].map(s => ({ tyden: w.date, dodavatel: s, zpozdeni_dny: s === 'SUP03' && i > 8 ? Math.min(6, (i - 8) * 0.6) : 0.2 }))), 'tyden', ['zpozdeni_dny'], 'dodavatel', 'line', 'dny')]
+  : role === 'care' ? [mockChart('m_nps', 'NPS celé sítě po týdnech', weeks.map((w, i) => ({ tyden: w.date, nps: i > 9 ? 12 : 38 })), 'tyden', ['nps'], null, 'line', 'NPS')]
+  : role === 'management' ? [mockChart('m_store', 'Tržby podle prodejny', ['Praha-Smíchov', 'Brno', 'Ostrava', 'Plzeň'].map((p, i) => ({ prodejna: p, trzby: 28_000_000 - i * 3_000_000 })), 'prodejna', ['trzby'], null, 'bar', 'Kč')]
+  : [mockChart('m_rev', 'Denní tržby podle regionu', weeks.flatMap(w => ['Praha', 'Jižní Morava'].map(r => ({ tyden: w.date, region: r, trzby: Math.round(w.revenue / 14) }))), 'tyden', ['trzby'], 'region', 'line', 'Kč za den')])
+export const aiChart = (question: string) => delay<ChartResult>(mockChart('ai', `AI: ${question}`, weeks.map(w => ({ tyden: w.date, trzby: Math.round(w.revenue / 7) })), 'tyden', ['trzby'], null, 'area', 'Kč za den'))

@@ -7,6 +7,7 @@ import { api } from '../api/client.ts'
 import type { DecompRow, GroupBy, Row } from '../api/types.ts'
 import { causeLabel, dateLabel, money, pct, thousands, weekly } from '../format.ts'
 import { useRunState } from '../RunState.tsx'
+import CustomCharts from '../components/CustomCharts.tsx'
 
 export default function InvestigationPage() {
   const {runId}=useRunState()
@@ -19,9 +20,9 @@ export default function InvestigationPage() {
   const campaigns=useQuery({queryKey:['tableRows',runId,'marketing_campaigns'],queryFn:()=>api.tableRows(runId,'marketing_campaigns',50,0),enabled:!!runId})
   const counterfactual=useQuery({queryKey:['counterfactual',runId],queryFn:()=>api.counterfactual(runId),enabled:!!runId&&revealed})
   if(!runId)return <Alert color="yellow">Vyberte běh v horní části aplikace.</Alert>
-  if(investigation.isError)return <Alert color="red">Analýzu se nepodařilo načíst: {investigation.error.message}</Alert>
   const finding=investigation.data
-  if(!finding)return <Stack><Title order={2}>Vyšetřování</Title><Loader aria-label="Načítám analýzu"/></Stack>
+  // Vlastní pohled je rychlý (~1 s), ukážeme ho hned; detailní rozbor čeká na investigate (~7 s)
+  if(!finding)return <Stack><Title order={2}>Vyšetřování</Title><CustomCharts runId={runId}/>{investigation.isError?<Alert color="red">Analýzu se nepodařilo načíst: {investigation.error.message}</Alert>:<Group gap="xs"><Loader size="sm" aria-label="Načítám analýzu"/><Text size="sm" c="dimmed">Počítám detailní rozbor a hypotézy…</Text></Group>}</Stack>
   const groups=new Map<string,DecompRow[]>()
   for(const row of decomposition.data??[]){groups.set(row.period,[...(groups.get(row.period)??[]),row])}
   const series=[...groups.entries()].map(([period,rows])=>({period,label:dateLabel(period),revenue:rows.reduce((a,r)=>a+r.revenue,0),visitors:rows.reduce((a,r)=>a+r.visitors,0),conversion:rows.length?rows.reduce((a,r)=>a+r.conversion,0)/rows.length:0,avg_basket:rows.length?rows.reduce((a,r)=>a+r.avg_basket,0)/rows.length:0}))
@@ -45,6 +46,8 @@ export default function InvestigationPage() {
   return (
     <Stack>
       <Title order={2}>Vyšetřování</Title>
+      <CustomCharts runId={runId}/>
+      <Accordion variant="separated" defaultValue={null}><Accordion.Item value="detail"><Accordion.Control><Group gap="xs"><Title order={4}>Detailní rozbor</Title><Text size="sm" c="dimmed">tržby s detekovaným zlomem, rozklad návštěvnost × konverze × košík, stopy v datech</Text></Group></Accordion.Control><Accordion.Panel><Stack>
       {!decomposition.isError&&decomposition.isLoading&&<Loader/>}{decomposition.isError&&<Alert color="red">Rozklad se nepodařilo načíst: {decomposition.error.message}</Alert>}
       <Card withBorder><Stack><Group justify="space-between"><Title order={3}>Týdenní tržby</Title><Badge color="blue">Detekce z dat</Badge></Group>
         <ResponsiveContainer width="100%" height={280}><LineChart data={series}><CartesianGrid strokeDasharray="3 3"/><XAxis dataKey="label"/><YAxis width={80} tickFormatter={thousands}/><Tooltip formatter={(v)=>money(Number(v))}/>
@@ -59,6 +62,7 @@ export default function InvestigationPage() {
       </Stack></Card>
       <Title order={3}>Stopy v datech</Title>
       {mechanismKeys.map(([prefix,title])=>{const entries=Object.entries(finding.series).filter(([key])=>key.startsWith(`${prefix}|`));const chartData=entries[0]?.[1].map(point=>{const row:Record<string,string|number|null>={date:point.date};entries.forEach(([key,values])=>{row[key]=values.find(item=>item.date===point.date)?.value??null});return row})??[];return <Card withBorder key={prefix}><Stack><Title order={4}>{title}</Title>{entries.length===0?<Text c="dimmed">Pro tento běh nejsou k dispozici řady.</Text>:<ResponsiveContainer width="100%" height={220}><LineChart data={chartData}><CartesianGrid strokeDasharray="3 3"/><XAxis dataKey="date" type="category" allowDuplicatedCategory={false} tickFormatter={dateLabel}/><YAxis/><Tooltip/><Legend/>{campaignAreas(campaigns.data??[],chartData.map(r=>String(r.date))).map(c=><ReferenceArea key={c.key} x1={c.x1} x2={c.x2} fill="#adb5bd" fillOpacity={.18} label={c.label}/>)}{entries.map(([key],i)=><Line key={key} dataKey={key} name={key.split('|')[1]} stroke={['#4263eb','#12b886','#f08c00'][i%3]} dot={false}/>)}</LineChart></ResponsiveContainer>}</Stack></Card>})}
+      </Stack></Accordion.Panel></Accordion.Item></Accordion>
       <Title order={3}>Hypotézy</Title>
       <SimpleGrid cols={{base:1,md:3}}>{finding.hypotheses.map(h=><Card withBorder key={`${h.cause}-${h.entity}`}><Stack><Group justify="space-between"><Text fw={700}>{causeLabel(h.cause)}</Text><Badge color={h.score>.7?'blue':'gray'}>{Math.round(h.score*100)} %</Badge></Group><Text>Entita: {h.entity??'neurčena'}</Text><Text fw={600}>Důkazy pro</Text>{h.support.map(x=><Text size="sm" key={x}>• {x}</Text>)}<Text fw={600}>Důkazy proti</Text>{h.against.map(x=><Text size="sm" key={x}>• {x}</Text>)}</Stack></Card>)}</SimpleGrid>
       <Accordion variant="separated"><Accordion.Item value="truth"><Accordion.Control><Group><Title order={4}>Odhalit pravdu světa</Title><Badge color="orange">Načte skrytou pravdu</Badge></Group></Accordion.Control><Accordion.Panel>

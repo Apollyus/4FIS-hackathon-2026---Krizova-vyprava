@@ -182,6 +182,49 @@ def get_run(run_id: str) -> dict:
     return {"meta": meta, "scenario": scenario, "checks": checks}
 
 
+# ---------- grafy na míru (přednastavené pohledy podle role + graf z textu přes AI) ----------
+class ChartIn(BaseModel):
+    question: str
+
+
+@app.get("/api/views")
+def views() -> list[dict]:
+    from story2data.data.views import role_list
+
+    return role_list()
+
+
+@app.get("/api/runs/{run_id}/views/{role}")
+def role_views(run_id: str, role: str) -> list[dict]:
+    from story2data.data.views import ROLES, role_charts
+
+    if role not in ROLES:
+        raise HTTPException(404, f"Neznámá role: {role}")
+    connection = dataset(run_id)
+    try:
+        return to_json(role_charts(connection, role))
+    finally:
+        connection.close()
+
+
+@app.post("/api/runs/{run_id}/chart")
+def ai_chart(run_id: str, body: ChartIn) -> dict:
+    from story2data.llm.charts import ChartError, chart_from_text
+    from story2data.llm.client import LLMUnavailable
+
+    if not body.question.strip():
+        raise HTTPException(422, "Napište, jaký graf chcete vidět.")
+    connection = dataset(run_id)
+    try:
+        return to_json(chart_from_text(body.question, connection))
+    except LLMUnavailable as exc:
+        raise HTTPException(503, f"AI teď není dostupná ({exc}). Použijte přednastavené pohledy.") from exc
+    except ChartError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    finally:
+        connection.close()
+
+
 # ---------- data ----------
 @app.get("/api/schema")
 def schema() -> dict:

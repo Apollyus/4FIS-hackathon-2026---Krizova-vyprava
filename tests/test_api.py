@@ -53,3 +53,63 @@ def test_blind_runs_and_agent_with_slash_id(tmp_path, monkeypatch):
     assert client.get("/api/runs/blind%2FB1-s1-abc/agent").json() == {"log": [], "answer": None, "score": None}
     assert client.get("/api/runs/blind%2FB1-s1-abc/truth").status_code == 200
     assert client.get("/api/runs/blind%2F..%2F..%2Fetc/agent").status_code in (400, 404)
+
+
+# ---------------------------------------------------------------- grafy na míru
+def _mini_run(tmp_path, monkeypatch):
+    """Malý skutečný dataset (baseline bez simulace) – stačí na ověření, že SQL pohledů běží."""
+    import json
+    import pandas as pd
+    from story2data.data.baseline import build_baseline
+    from story2data.data.store import write_dataset
+    from story2data.scenario import Scenario
+    from story2data.types import Dataset
+
+    monkeypatch.setattr(main.config, "RUNS_DIR", tmp_path)
+    b = build_baseline(Scenario(scenario_id="t"))
+    st, pr = b.stores["store_id"].iloc[0], b.products["product_id"].iloc[0]
+    tables = {t: getattr(b, t) for t in ("regions", "categories", "stores", "suppliers", "products", "customers")}
+    tables["inventory_daily"] = pd.DataFrame({"date": ["2026-01-01", "2026-01-05"], "store_id": [st, st], "product_id": [pr, pr],
+                                              "stock_open": [5, 3], "received": [0, 0], "sold": [2, 3], "stock_close": [3, 0]})
+    tables["store_visits_daily"] = pd.DataFrame({"date": ["2026-01-01", "2026-01-05"], "store_id": [st, st], "visitors": [100, 90]})
+    run = tmp_path / "r1"
+    write_dataset(run, Dataset(tables=tables))
+    (run / "meta.json").write_text(json.dumps({"run_id": "r1"}))
+    return "r1"
+
+
+def test_views_list_has_four_roles():
+    roles = client.get("/api/views").json()
+    assert [r["role"] for r in roles] == ["sales", "logistics", "care", "management"]
+    assert all(r["charts"] for r in roles)
+
+
+def test_every_role_view_runs_its_sql(tmp_path, monkeypatch):
+    rid = _mini_run(tmp_path, monkeypatch)
+    for role in ("sales", "logistics", "care", "management"):
+        charts = client.get(f"/api/runs/{rid}/views/{role}").json()
+        assert charts and all(c["error"] is None for c in charts), [(c["id"], c["error"]) for c in charts]
+    rev = client.get(f"/api/runs/{rid}/views/management").json()[0]
+    assert rev["rows"][0]["trzby"] > 0
+    assert client.get(f"/api/runs/{rid}/views/hr").status_code == 404
+
+
+def test_ai_chart_without_llm_is_503(tmp_path, monkeypatch):
+    rid = _mini_run(tmp_path, monkeypatch)
+    monkeypatch.setenv("LLM_PROVIDER", "none")
+    r = client.post(f"/api/runs/{rid}/chart", json={"question": "tržby po týdnech"})
+    assert r.status_code == 503 and "přednastavené" in r.json()["detail"]
+
+
+def test_ai_chart_runs_llm_sql_and_repairs_once(tmp_path, monkeypatch):
+    rid = _mini_run(tmp_path, monkeypatch)
+    answers = [
+        {"title": "x", "description": "", "chart_type": "bar", "sql": "DELETE FROM regions", "x": "a", "y": ["b"], "series": None, "y_label": ""},
+        {"title": "Tržby", "description": "", "chart_type": "bar", "sql": "SELECT name AS a, 1 AS b FROM regions",
+         "x": "a", "y": ["b"], "series": None, "y_label": "Kč"},
+    ]
+    seen = []
+    monkeypatch.setattr("story2data.llm.charts.complete_json", lambda s, u, j: (seen.append(u), answers.pop(0))[1])
+    r = client.post(f"/api/runs/{rid}/chart", json={"question": "graf"})
+    assert r.status_code == 200 and r.json()["title"] == "Tržby" and len(r.json()["rows"]) == 4
+    assert "není povolený" in seen[1] or "SELECT" in seen[1]       # druhý pokus dostal chybu prvního

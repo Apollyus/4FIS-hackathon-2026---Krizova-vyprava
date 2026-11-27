@@ -139,3 +139,24 @@ export interface AgentRun {
   answer: Record<string, unknown> | null
   score: { total: number; breakdown: Record<string, number>; notes: string[] } | null
 }
+
+// ---------- grafy na míru (GET /views, GET /runs/{id}/views/{role}, POST /runs/{id}/chart) ----------
+export interface RoleInfo {
+  role: string
+  label: string
+  charts: { id: string; title: string }[]
+}
+
+export interface ChartResult {
+  id: string
+  title: string
+  description: string
+  chart_type: 'line' | 'bar' | 'area'
+  sql: string
+  x: string                      // sloupec na ose X
+  y: string[]                    // 1–3 číselné sloupce
+  series: string | null          // sloupec pro rozdělení do čar (dlouhý formát)
+  y_label: string
+  rows: Row[]
+  error: string | null           // SQL grafu selhalo (graf se nevykreslí, ukáže se hláška)
+}

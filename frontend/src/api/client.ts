@@ -2,7 +2,7 @@
 // VITE_USE_MOCK=1 -> všechna volání jdou do src/mocks (práce bez backendu).
 import * as mocks from '../mocks/index.ts'
 import type {
-  BlindRun,
+  BlindRun, ChartResult, RoleInfo,
   AgentRun, BaselineSummary, CompareResult, CounterfactualRow, DecompRow, Findings,
   GroundTruth, GroupBy, Row, RunMeta, RunResult, Scenario, SchemaTable, TableInfo,
 } from './types.ts'
@@ -37,6 +37,11 @@ export const api = {
   createRun: (scenario: Scenario, force = false): Promise<RunResult> =>
     USE_MOCK ? mocks.createRun(scenario) : post('/runs', { scenario, force }),
   listRuns: (): Promise<RunMeta[]> => (USE_MOCK ? mocks.listRuns() : http('/runs')),
+  views: (): Promise<RoleInfo[]> => (USE_MOCK ? mocks.views() : http('/views')),
+  roleViews: (id: string, role: string): Promise<ChartResult[]> =>
+    USE_MOCK ? mocks.roleViews(role) : http(`/runs/${encodeURIComponent(id)}/views/${encodeURIComponent(role)}`),
+  aiChart: (id: string, question: string): Promise<ChartResult> =>
+    USE_MOCK ? mocks.aiChart(question) : post(`/runs/${encodeURIComponent(id)}/chart`, { question }),
   blind: (): Promise<BlindRun[]> => (USE_MOCK ? mocks.blind() : http('/blind')),
   run: (id: string): Promise<{ meta: RunMeta; scenario: Scenario; checks: RunResult['checks'] }> =>
     USE_MOCK ? mocks.run(id) : http(`/runs/${encodeURIComponent(id)}`),
