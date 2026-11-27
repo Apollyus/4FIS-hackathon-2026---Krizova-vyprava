@@ -345,6 +345,9 @@ def table_rows(run_id: str, name: str, limit: int = Query(200, ge=1, le=1000), o
         connection.close()
 
 
+# Pozor na zdroje: export_csv načte každou tabulku celou do paměti (účtenky a jejich položky mají miliony
+# řádků) a hotový ZIP zůstává ve složce běhu, dokud se běh nesmaže. Na slabším serveru před veřejným
+# provozem ověřit paměť a místo na disku.
 @app.get("/api/runs/{run_id}/export.zip")
 def export_zip(run_id: str) -> FileResponse:
     """Všechny tabulky datasetu jako CSV v jednom ZIPu. Hotový ZIP se uloží do složky běhu."""
