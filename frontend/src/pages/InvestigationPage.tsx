@@ -40,7 +40,7 @@ export default function InvestigationPage() {
 
   return (
     <>
-      <PageHeader icon={Search} title="Vyšetřování" subtitle="Co se ve firmě stalo, kdy a proč. Všechno se počítá jen z dat, která by měl i skutečný analytik.">
+      <PageHeader icon={Search} title="Vyšetřování dat" subtitle="Co se ve firmě stalo, kdy a proč. Všechno se počítá jen z dat, která by měl i skutečný analytik.">
         <SegmentedControl value={view} onChange={changeView} data={[{ value: 'verdict', label: 'Závěr a důkazy' }, { value: 'custom', label: 'Vlastní pohled' }]} />
       </PageHeader>
 

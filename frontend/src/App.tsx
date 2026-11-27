@@ -21,7 +21,7 @@ import { api, setMockRun, USE_MOCK } from './api/client.ts'
 const NAV = [
   { to: '/scenario', label: 'Scénář', icon: PenLine },
   { to: '/data', label: 'Data', icon: Database },
-  { to: '/investigation', label: 'Vyšetřování', icon: Search },
+  { to: '/investigation', label: 'Vyšetřování dat', icon: Search },
   { to: '/lab', label: 'Lab', icon: FlaskConical },
   { to: '/agent', label: 'Agent', icon: Bot },
 ]
