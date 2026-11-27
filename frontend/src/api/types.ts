@@ -165,3 +165,17 @@ export interface ChartResult {
   rows: Row[]
   error: string | null           // SQL grafu selhalo (graf se nevykreslí, ukáže se hláška)
 }
+
+// ---------- Lab: křivka dopadu (POST /runs/{id}/sweep) ----------
+export interface SweepPoint {
+  value: number
+  impact_pct: { p10: number; p50: number; p90: number }   // změna tržeb proti světu bez této události, %
+  metrics: { revenue: number; visitors: number; conversion: number; avg_basket: number; stockout_days: number; complaints: number }
+}
+export interface SweepResult {
+  event_id: string
+  field: string
+  original: number | null
+  seeds: number
+  points: SweepPoint[]
+}
