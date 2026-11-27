@@ -4,6 +4,7 @@ from __future__ import annotations
 import pandas as pd
 
 from story2data import schema
+from story2data.data.derived import build_nps_surveys, build_supplier_invoices
 from story2data.data.expand import expand_complaints, expand_transactions, to_dates
 from story2data.rng import gen
 from story2data.scenario import Scenario
@@ -86,5 +87,6 @@ def build_dataset(scenario: Scenario, baseline: Baseline, sim: SimResult) -> Dat
         check_date=to_dates(scenario, cp["day"]), competitor_price_index=cp["competitor_price_index"].round(3)))
 
     t["marketing_campaigns"] = _marketing_campaigns(scenario, baseline)
-    # SHOULD (supplier_invoices, nps_surveys) zatím ne – write_dataset je založí prázdné
+    t["supplier_invoices"] = build_supplier_invoices(scenario, baseline, sim)
+    t["nps_surveys"] = build_nps_surveys(scenario, baseline, sim, t["transactions"])
     return Dataset(tables=t)
