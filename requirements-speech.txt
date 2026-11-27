@@ -1,0 +1,4 @@
+# Diktování hlasem (nepovinné, jen pro lokální vývoj): python scripts/setup_speech.py
+faster-whisper>=1.1
+# av 19 zrušil parametr metadata_errors, který faster-whisper 1.2 při čtení nahrávky používá
+av>=11,<17

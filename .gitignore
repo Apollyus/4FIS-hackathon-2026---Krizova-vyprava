@@ -10,3 +10,6 @@ node_modules/
 frontend/dist/
 runs/*
 !runs/.gitkeep
+
+# lokální model pro diktování (python scripts/setup_speech.py)
+models/
