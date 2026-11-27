@@ -424,3 +424,10 @@ def test_nps_drops_with_stockouts(small):
     empty = SimResult(**{**sim.__dict__,
                          "store_product_daily": sim.store_product_daily.assign(stock_close=0)})
     assert build_nps_surveys(sc, b, empty, tx)["score"].mean() < calm - 3
+
+
+def test_parallel_checks_match_sequential(small_db):
+    conn = open_dataset(small_db)
+    par, seq = run_checks(conn), run_checks(conn, parallel=False)
+    conn.close()
+    assert [(r.name, r.passed, r.detail) for r in par] == [(r.name, r.passed, r.detail) for r in seq]

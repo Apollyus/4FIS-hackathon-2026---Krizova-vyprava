@@ -9,7 +9,10 @@ Peníze se porovnávají s tolerancí půl haléře (zaokrouhlení float).
 """
 from __future__ import annotations
 
+import os
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from story2data import schema
 from story2data.types import CheckResult
@@ -211,13 +214,45 @@ CHECKS = [
 ]
 
 
-def run_checks(conn: sqlite3.Connection) -> list[CheckResult]:
+def _run_one(check, conn) -> CheckResult:
+    try:
+        return check(conn)
+    except sqlite3.Error as e:
+        return CheckResult(check.__name__, False, f"kontrolu nešlo spustit: {e}")
+
+
+def _db_file(conn: sqlite3.Connection) -> str:
+    """Cesta k souboru hlavní databáze ('' pro :memory:)."""
+    return next((row[2] for row in conn.execute("PRAGMA database_list") if row[1] == "main"), "")
+
+
+_SLOW = {check_sold_equals_receipts, check_receipts, check_prices, check_primary_keys, check_foreign_keys}
+
+
+def run_checks(conn: sqlite3.Connection, parallel: bool = True) -> list[CheckResult]:
     """Všech 13 kontrol z CONTRACT §6. Kontrola, která sama spadne (např. chybí tabulka),
-    se vrátí jako neúspěšná s chybou v detailu – nikdy neshodí celý běh."""
-    out = []
-    for check in CHECKS:
+    se vrátí jako neúspěšná s chybou v detailu – nikdy neshodí celý běh.
+
+    parallel=True: každá kontrola běží ve vlastním vlákně s vlastním read-only připojením.
+    SQLite při dotazu uvolňuje GIL, takže kontroly opravdu běží souběžně; celkový čas
+    ≈ nejpomalejší kontrola. Výsledky jsou vždy ve stejném pořadí (1..13).
+    """
+    path = _db_file(conn) if parallel else ""
+    if not path:
+        return [_run_one(check, conn) for check in CHECKS]
+
+    uri = f"{Path(path).resolve().as_uri()}?mode=ro"
+
+    def worker(check):
+        c = sqlite3.connect(uri, uri=True)
         try:
-            out.append(check(conn))
-        except sqlite3.Error as e:
-            out.append(CheckResult(check.__name__, False, f"kontrolu nešlo spustit: {e}"))
-    return out
+            c.execute("PRAGMA query_only = ON")
+            return _run_one(check, c)
+        finally:
+            c.close()
+
+    # nejpomalejší kontroly (projíždí miliony řádků účtenek) startují první, výsledky v pořadí 1..13
+    order = sorted(CHECKS, key=lambda c: c not in _SLOW)
+    with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
+        futures = {check: pool.submit(worker, check) for check in order}
+        return [futures[check].result() for check in CHECKS]

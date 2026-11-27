@@ -23,6 +23,8 @@ from story2data.types import Dataset
 DATASET_FILE = "dataset.sqlite"
 CSV_DIR = "dataset_csv"
 _INDEX_COLUMNS = ("date", "store_id", "product_id")   # zadání: indexy na date, store_id, product_id
+# index navíc pokryje i cenu: kontrola 9 (cena = ceník) pak čte jen index, ne 3 mil. řádků účtenek
+_INDEX_OVERRIDE = {("transaction_items", "product_id"): "product_id, unit_price"}
 
 
 def _rows(table: str, df: pd.DataFrame) -> list[tuple]:
@@ -34,9 +36,17 @@ def _rows(table: str, df: pd.DataFrame) -> list[tuple]:
     for col, typ in cols.items():
         s = df[col]
         if typ == "DATE":
-            s = pd.to_datetime(s).dt.strftime("%Y-%m-%d")
-        # object dtype => numpy skaláry se převedou na int/float/str, které sqlite3 umí uložit
-        out[col] = s.astype(object).where(s.notna(), None)
+            # jen ~180 různých dnů: převést unikátní hodnoty a rozkopírovat (místo strftime na milion řádků)
+            codes, uniq = pd.factorize(pd.to_datetime(s))
+            iso = np.append(pd.DatetimeIndex(uniq).strftime("%Y-%m-%d").to_numpy(dtype=object), None)
+            out[col] = iso[codes]                                     # kód -1 (NaT) -> None
+            continue
+        # tolist() převede numpy skaláry na int/float/str, které sqlite3 umí uložit;
+        # NaN -> None jen ve sloupcích, kde nějaké chybějící hodnoty opravdu jsou
+        vals = s.to_numpy()
+        if s.isna().any():
+            vals = s.astype(object).where(s.notna(), None).to_numpy()
+        out[col] = vals
     return list(zip(*(out[c].tolist() for c in cols))) if len(df) else []
 
 
@@ -55,6 +65,7 @@ def write_dataset(run_dir: Path, dataset: Dataset) -> Path:
     conn = sqlite3.connect(tmp)
     try:
         # rychlý hromadný zápis: soubor je dočasný, při pádu ho prostě zahodíme
+        conn.execute("PRAGMA page_size = 16384")    # méně stránek u velkých tabulek (~6 % rychlejší zápis i dotazy)
         conn.execute("PRAGMA journal_mode = OFF")
         conn.execute("PRAGMA synchronous = OFF")
         with conn:
@@ -75,7 +86,8 @@ def write_dataset(run_dir: Path, dataset: Dataset) -> Path:
                 for col in _INDEX_COLUMNS:
                     # PK index už SQLite má; samostatný index jen tam, kde sloupec není prvním sloupcem PK
                     if col in t["columns"] and t["pk"][0] != col:
-                        conn.execute(f"CREATE INDEX idx_{name}_{col} ON {name} ({col})")
+                        conn.execute(f"CREATE INDEX idx_{name}_{col} ON {name} "
+                                     f"({_INDEX_OVERRIDE.get((name, col), col)})")
         # statistiky pro plánovač dotazů (analytika, MCP agent); vzorkování = desetiny sekundy
         conn.execute("PRAGMA analysis_limit = 1000")
         conn.execute("ANALYZE")
