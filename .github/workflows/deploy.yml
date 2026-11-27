@@ -91,9 +91,7 @@ jobs:
     env:
       VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-    defaults:
-      run:
-        working-directory: frontend
+    # Vercel projekt má Root Directory = frontend, takže CLI běží z kořene repa.
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
