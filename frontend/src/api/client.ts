@@ -2,7 +2,7 @@
 // VITE_USE_MOCK=1 -> všechna volání jdou do src/mocks (práce bez backendu).
 import * as mocks from '../mocks/index.ts'
 import type {
-  BlindRun, ChartResult, RoleInfo, SweepResult,
+  BlindRun, ChartResult, CleanupResult, RoleInfo, SweepResult,
   AgentRun, BaselineSummary, CompareResult, CounterfactualRow, DecompRow, Findings,
   GroundTruth, GroupBy, Row, RunMeta, RunResult, Scenario, SchemaTable, StoryResult, TableInfo,
 } from './types.ts'
@@ -42,6 +42,9 @@ export const api = {
   createRun: (scenario: Scenario, force = false): Promise<RunResult> =>
     USE_MOCK ? mocks.createRun(scenario) : post('/runs', { scenario, force }),
   listRuns: (): Promise<RunMeta[]> => (USE_MOCK ? mocks.listRuns() : http('/runs')),
+  /** Úklid: smaže všechny běhy ze seznamu (DELETE /runs). */
+  deleteRuns: (): Promise<CleanupResult> =>
+    USE_MOCK ? Promise.reject(new Error('S ukázkovými daty není co mazat.')) : http('/runs', { method: 'DELETE' }),
   views: (): Promise<RoleInfo[]> => (USE_MOCK ? mocks.views() : http('/views')),
   roleViews: (id: string, role: string): Promise<ChartResult[]> =>
     USE_MOCK ? mocks.roleViews(role) : http(`/runs/${encodeURIComponent(id)}/views/${encodeURIComponent(role)}`),

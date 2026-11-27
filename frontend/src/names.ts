@@ -33,7 +33,7 @@ export function useNames(runId: string) {
 }
 
 export const SCENARIO_LABEL: Record<string, string> = {
-  supplier_delay: 'Zpoždění dodavatele', price_war: 'Cenová válka', combo: 'Kombinace událostí', no_event: 'Bez události',
+  supplier_delay: 'Zpoždění dodavatele', price_war: 'Cenová válka', combo: 'Kombinace událostí', no_event: 'Bez události', pribeh: 'Vlastní příběh',
 }
 
 export const scenarioLabel = (id: string) => SCENARIO_LABEL[id] ?? id.replace(/_/g, ' ')

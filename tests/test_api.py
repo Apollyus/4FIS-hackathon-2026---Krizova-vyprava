@@ -58,6 +58,44 @@ def test_export_zip_of_unknown_run_is_404(tmp_path, monkeypatch):
     assert client.get("/api/runs/neexistuje/export.zip").status_code == 404
 
 
+def _fake_run(root, name):
+    directory = root / name
+    (directory / "_truth").mkdir(parents=True)
+    (directory / "meta.json").write_text("{}", encoding="utf-8")
+    (directory / "dataset.sqlite").write_bytes(b"x" * 1000)
+    return directory
+
+
+def test_delete_runs_keeps_blind_and_unfinished_runs(tmp_path, monkeypatch):
+    monkeypatch.setattr("story2data.config.RUNS_DIR", tmp_path)
+    monkeypatch.delenv("S2D_ALLOW_DELETE", raising=False)
+    _fake_run(tmp_path, "a-s1-aaa")
+    _fake_run(tmp_path, "b-s1-bbb")
+    blind = _fake_run(tmp_path / "blind", "B1-s1-ccc")
+    unfinished = _fake_run(tmp_path, ".c-s1-ddd.tmp")
+    (tmp_path / "notes").mkdir()                 # cizí složka bez meta.json
+
+    local = TestClient(main.app, client=("127.0.0.1", 5000))
+    response = local.delete("/api/runs")
+    assert response.status_code == 200
+    assert response.json() == {"deleted": 2, "failed": [], "freed_bytes": 2004}
+    assert blind.exists() and unfinished.exists()
+    assert sorted(path.name for path in tmp_path.iterdir()) == [".c-s1-ddd.tmp", "blind", "notes"]
+
+
+def test_delete_runs_is_refused_from_another_computer(tmp_path, monkeypatch):
+    monkeypatch.setattr("story2data.config.RUNS_DIR", tmp_path)
+    monkeypatch.delenv("S2D_ALLOW_DELETE", raising=False)
+    run = _fake_run(tmp_path, "a-s1-aaa")
+    remote = TestClient(main.app, client=("172.18.0.1", 5000))
+
+    assert remote.delete("/api/runs").status_code == 403
+    assert run.exists()
+    monkeypatch.setenv("S2D_ALLOW_DELETE", "1")
+    assert remote.delete("/api/runs").json()["deleted"] == 1
+    assert not run.exists()
+
+
 def test_unknown_table_is_rejected_before_sql():
     response = client.get("/api/runs/demo/tables/inventory_daily%3B%20DROP%20TABLE%20stores")
     assert response.status_code == 404
