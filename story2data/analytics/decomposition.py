@@ -67,6 +67,18 @@ def _complete_periods(visits_daily: pd.DataFrame, freq: str) -> set[str]:
     return set(counts[counts == 7].index)
 
 
+def complete_weeks(conn: sqlite3.Connection) -> set[str]:
+    """Pondělky úplných týdnů (7 dnů dat) – ať stejnou definici týdne používají i ostatní řady (investigate)."""
+    visits = pd.read_sql_query("SELECT DISTINCT date FROM store_visits_daily", conn)
+    return _complete_periods(visits, "W")
+
+
+def week_start(dates: pd.Series) -> pd.Series:
+    """ISO datum -> ISO datum pondělí daného týdne."""
+    d = pd.to_datetime(dates)
+    return (d - pd.to_timedelta(d.dt.day_of_week, unit="D")).dt.strftime("%Y-%m-%d")
+
+
 def _finish(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
     tx = df["transactions"].where(df["transactions"] > 0)
