@@ -158,3 +158,64 @@ def test_session_works_from_another_thread(run_dir):
     t = threading.Thread(target=lambda: out.update(r=s.run_sql("SELECT COUNT(*) FROM stores"), i=s.dataset_info()))
     t.start(); t.join()
     assert out["r"]["rows"] == [[4]] and out["i"]["tables"]["stores"] == 4
+
+
+# ---------------- výukový balíček a slepá sada ----------------
+
+def _pack_run(run_dir):
+    (run_dir / "_truth" / "ground_truth.json").write_text(json.dumps({
+        **_truth(),
+        "events": [{**e, "ramp_end_date": "2026-03-01", "end_date": None} if e["role"] == "cause"
+                   else {**e, "ramp_end_date": e["start_date"], "end_date": "2026-02-21"} for e in _truth()["events"]],
+        "counterfactual": {"gap_pct": -12.3, "gap_abs": -4000.0, "revenue_actual": 31000.0, "revenue_cf": 35000.0},
+        "propagation": [{"event_id": "E1", "table": "deliveries", "metric": "delivery_delay",
+                         "first_effect_date": "2026-02-19", "lag_days": 4}]}))
+    from story2data.evaluation.teaching_pack import build_teaching_pack
+    return build_teaching_pack(run_dir)
+
+
+def test_teaching_pack_student_sheet_has_no_hints(run_dir):
+    pack = _pack_run(run_dir)
+    student = (pack / "zadani_student.md").read_text()
+    assert "Symptom" in student and "klesly" in student and "`transactions`" in student
+    for leak in ("SUP02", "supplier_delay", "zpoždění dodavatele", "CAT03", "ground", "kontrafakt"):
+        assert leak not in student, leak
+    assert (pack / "dataset.sqlite").exists() and not (pack / "_truth").exists()
+
+
+def test_teaching_pack_teacher_sheet_and_reference_sql_run(run_dir):
+    import re
+    pack = _pack_run(run_dir)
+    teacher = (pack / "reseni_ucitel.md").read_text()
+    for must in ("SUP02", "2026-02-15", "12.3 %", "substituce", "CAT03, CAT04", "Falešné stopy", "31 000"):
+        assert must in teacher, must
+    queries = re.findall(r"```sql\n(.*?)\n```", teacher, re.S)
+    assert 3 <= len(queries) <= 5
+    conn = open_readonly(pack / "dataset.sqlite")
+    for q in queries:
+        assert run_select(conn, q, limit=3)["rows"], q
+
+
+def test_teaching_pack_rejects_unsafe_entity_in_truth(run_dir):
+    from story2data.evaluation.teaching_pack import _reference_queries
+    with pytest.raises(ValueError):
+        _reference_queries([{"role": "cause", "type": "supplier_delay", "entity": "X'; DROP TABLE a;--"}])
+
+
+def test_blind_set_is_deterministic_hidden_and_not_demo():
+    import importlib.util, sys
+    spec = importlib.util.spec_from_file_location("make_blind_set", "scripts/make_blind_set.py")
+    mod = importlib.util.module_from_spec(spec); sys.modules["make_blind_set"] = mod; spec.loader.exec_module(mod)
+    sc, labels = mod.make_scenarios(2026)
+    assert sorted(sc) == ["B1", "B2", "B3", "B4"] and sorted(l["kind"] for l in labels.values()) == sorted(mod.KINDS)
+    sc2, labels2 = mod.make_scenarios(2026)
+    assert labels == labels2 and {k: v.run_id() for k, v in sc.items()} == {k: v.run_id() for k, v in sc2.items()}
+    assert mod.make_scenarios(7)[1] != labels                                  # jiný master seed → jiná sada
+    for sid, s in sc.items():
+        assert s.seed != 42 and s.scenario_id == sid and sid in s.run_id()
+        assert not any(w in s.run_id() for w in ("supplier", "price", "combo", "none"))
+        causes = [e for e in s.events if e.role == "cause"]
+        assert len(causes) == {"supplier_delay": 1, "competitor_price_war": 1, "no_event": 0, "combo": 2}[labels[sid]["kind"]]
+        assert s.counterfactual().events == [e for e in s.events if e.role == "decoy"]
+        for e in s.events:
+            assert e.params.get("supplier_id") not in ("SUP03", "SUP05") and e.params.get("region_id") != "REG2"
