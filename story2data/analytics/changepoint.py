@@ -25,6 +25,8 @@ BASELINE_N = 6          # prvních ~6 týdnů = „normální stav“
 CUSUM_K = 1.0           # tolerance (v σ): drobné odchylky se nesčítají
 CUSUM_H = 5.0           # práh poplachu (v σ)
 MIN_REL_CHANGE = 0.05   # posun průměru aspoň 5 % baseline (statisticky významný, ale drobný posun neřešíme)
+SIGMA_INFLATION = 1.5   # oprava malého vzorku: σ z 6 bodů je zašuměná (rel. chyba ~30 %). Zvoleno na čistém šumu:
+                        # falešné poplachy 8,7 % → 1,3 %, záchyt 10% poklesu zůstává ~92 %
 SIGMA_FLOOR_REL = 0.02  # σ nejméně 2 % z |μ|
 MAGNITUDE_CAP = 999.0   # když je baseline ~0, procenta nedávají smysl → ořez (JSON nesnáší inf)
 MIN_POINTS = BASELINE_N + 3
@@ -68,7 +70,7 @@ def detect(series: pd.Series, metric: str, group: str) -> Changepoint | None:
 
     base = x[:BASELINE_N]
     mu = float(base.mean())
-    sigma = max(float(base.std(ddof=1)), SIGMA_FLOOR_REL * abs(mu), 1e-12)
+    sigma = max(float(base.std(ddof=1)) * SIGMA_INFLATION, SIGMA_FLOOR_REL * abs(mu), 1e-12)
     z = (x - mu) / sigma
 
     candidates = []
