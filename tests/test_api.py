@@ -202,3 +202,20 @@ def test_sweep_endpoint(tmp_path, monkeypatch):
     assert pts[1]["metrics"]["stockout_days"] > pts[0]["metrics"]["stockout_days"]
     bad = client.post("/api/runs/sd/sweep", json={"event_id": "E1", "field": "supplier_id", "values": [1, 2]})
     assert bad.status_code == 422
+
+
+def test_demo_endpoints(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(main.config, "RUNS_DIR", tmp_path)
+    info = client.get("/api/demo").json()
+    assert info["run_id"].startswith("supplier_delay-") and info["ready"] is False
+    seen = []
+    def fake_run(scenario, force=False):
+        seen.append(scenario.scenario_id)
+        (tmp_path / scenario.run_id()).mkdir()
+        (tmp_path / scenario.run_id() / "meta.json").write_text("{}")
+        return SimpleNamespace(run_id=scenario.run_id())
+    monkeypatch.setattr("story2data.pipeline.run", fake_run)
+    opened = client.post("/api/demo").json()
+    assert opened == {"run_id": info["run_id"], "ready": True} and seen == ["supplier_delay"]
+    assert client.get("/api/demo").json()["ready"] is True

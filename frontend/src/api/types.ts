@@ -196,3 +196,9 @@ export interface SweepResult {
   seeds: number
   points: SweepPoint[]
 }
+
+// ---------- ukázkový případ (GET/POST /demo) ----------
+export interface DemoInfo {
+  run_id: string
+  ready: boolean               // už je vygenerovaný (jinak ho POST /demo jednou vytvoří)
+}

@@ -1,18 +1,16 @@
 import { createContext, useContext, useEffect, useMemo, type ReactNode } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
-import { api, setMockRun, USE_MOCK } from './api/client.ts'
+import { setMockRun, USE_MOCK } from './api/client.ts'
 
 type RunStateValue = { runId: string; setRunId: (id: string) => void; clearRun: () => void; compareRunId: string; setCompareRunId: (id: string) => void }
 const RunState = createContext<RunStateValue | null>(null)
 
 export function RunStateProvider({ children }: { children: ReactNode }) {
   const [params, setParams] = useSearchParams()
-  const runs = useQuery({ queryKey:['runs'], queryFn:api.listRuns })
   useEffect(()=>{
-    if(!params.get('run')&&runs.data?.[0])setParams((current)=>{const next=new URLSearchParams(current);next.set('run',runs.data![0].run_id);return next},{replace:true})
+    // záměrně žádný automatický výběr: aplikace začíná od nuly, případ si uživatel vytvoří nebo otevře ukázku
     if(USE_MOCK&&params.get('run'))setMockRun(params.get('run')!)
-  },[params,runs.data,setParams])
+  },[params])
   const value = useMemo<RunStateValue>(() => ({
     runId: params.get('run') ?? '', compareRunId: params.get('compare') ?? '',
     // jiný hlavní běh -> staré porovnání s ním nesouvisí

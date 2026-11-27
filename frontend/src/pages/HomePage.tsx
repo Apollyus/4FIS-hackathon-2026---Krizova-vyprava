@@ -1,12 +1,10 @@
 // Úvod – první obrazovka: co Story2Data dělá, jak začít a co kde najdu (4 kroky podle zadání FIS).
 import { Button, SimpleGrid } from '@mantine/core'
-import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, Bot, Database, FlaskConical, PenLine, PlayCircle, Search, SearchCheck } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { Link, useNavigate } from 'react-router-dom'
-import { api, setMockRun, USE_MOCK } from '../api/client.ts'
+import { Link } from 'react-router-dom'
 import { PageHeader, Panel, Tag } from '../components/ui.tsx'
-import { useRunState } from '../RunState.tsx'
+import { OpenDemoButton } from '../components/Demo.tsx'
 
 type Step = { n: string; icon: LucideIcon; title: string; page: string; to: string; what: string; proves: string }
 
@@ -33,41 +31,27 @@ const GLOSSARY: [string, string][] = [
 ]
 
 export default function HomePage() {
-  const navigate = useNavigate()
-  const { setRunId } = useRunState()
-  const runs = useQuery({ queryKey: ['runs'], queryFn: api.listRuns })
-  // hotový případ: nejstarší vzorové zpoždění dodavatele, jinak cokoli, co existuje
-  const example = [...(runs.data ?? [])].reverse().find((r) => r.scenario_id === 'supplier_delay') ?? runs.data?.[0]
-  const openExample = () => {
-    if (!example) return
-    setRunId(example.run_id)
-    if (USE_MOCK) setMockRun(example.run_id)
-    navigate({ pathname: '/investigation', search: `?run=${encodeURIComponent(example.run_id)}` })
-  }
-
   return (
     <>
       <PageHeader icon={SearchCheck} title="Story2Data: od příběhu k datům"
         subtitle="Napíšete, co se ve firmě stane. My vytvoříme realistická data, ve kterých se to opravdu stalo, a pak to z dat zkusíme zpětně odhalit, stejně jako by to dělal analytik." />
 
       <SimpleGrid cols={{ base: 1, md: 2 }}>
-        <Panel icon={PlayCircle} title="Prohlédnout hotový případ" subtitle="Nejrychlejší způsob, jak pochopit, co aplikace umí. Nic nepíšete, nic nečekáte.">
+        <Panel icon={PenLine} title="Začít vlastním příběhem" subtitle="Aplikace začíná prázdná. Popíšete firmu a co se v ní stane, vytvoření dat trvá asi 30 sekund.">
+          <p className="body-text">
+            Například: „Síť 15 prodejen ve 4 regionech, data za první pololetí 2026. Od dubna začne dodavatel mléčných výrobků dodávat pozdě, až o 7 dní.“
+          </p>
+          <div className="row end">
+            <Button component={Link} to="/scenario" rightSection={<ArrowRight size={15} />}>Napsat příběh</Button>
+          </div>
+        </Panel>
+        <Panel icon={PlayCircle} title="Nebo se nejdřív podívat na ukázku" subtitle="Předpřipravený příběh, jen pro představu, co aplikace umí. Je v aplikaci označený jako ukázka.">
           <p className="body-text">
             Síť 12 prodejen. Od března začne jeden z dodavatelů dodávat pozdě a ve stejné době běží reklamní kampaň.
             Podívejte se, jak analýza z dat najde skutečnou příčinu.
           </p>
           <div className="row end">
-            <Button rightSection={<ArrowRight size={15} />} onClick={openExample} disabled={!example} loading={runs.isLoading}>
-              {example ? 'Otevřít hotový případ' : 'Zatím žádný případ'}
-            </Button>
-          </div>
-        </Panel>
-        <Panel icon={PenLine} title="Napsat vlastní příběh" subtitle="Popíšete firmu a co se v ní stane. Vytvoření dat trvá asi 30 sekund.">
-          <p className="body-text">
-            Například: „Síť 15 prodejen ve 4 regionech, data za první pololetí 2026. Od dubna začne dodavatel mléčných výrobků dodávat pozdě, až o 7 dní.“
-          </p>
-          <div className="row end">
-            <Button variant="default" component={Link} to="/scenario" rightSection={<ArrowRight size={15} />}>Napsat příběh</Button>
+            <OpenDemoButton variant="default" />
           </div>
         </Panel>
       </SimpleGrid>

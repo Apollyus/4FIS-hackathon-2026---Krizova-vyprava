@@ -16,6 +16,7 @@ import SettingsPage from './pages/SettingsPage.tsx'
 import { RunStateProvider, useRunState } from './RunState.tsx'
 import ErrorBoundary from './ErrorBoundary.tsx'
 import { Empty, ErrorNote } from './components/ui.tsx'
+import { DemoBanner, NoCaseYet, useDemo } from './components/Demo.tsx'
 import { runTime, scenarioLabel } from './names.ts'
 import { api, setMockRun, USE_MOCK } from './api/client.ts'
 
@@ -52,7 +53,9 @@ function Shell() {
   const runs = useQuery({ queryKey: ['runs'], queryFn: api.listRuns })
   const [menuOpen, menu] = useDisclosure(false)
   // mock umí vrátit stejný běh dvakrát a Select na duplicitě spadne
-  const options = [...new Map((runs.data ?? []).map((run) => [run.run_id, run])).values()].map((run) => ({ value: run.run_id, label: `${scenarioLabel(run.scenario_id)}, ${runTime(run)}` }))
+  const demo = useDemo()
+  const isDemo = (id: string) => !!demo.data && id === demo.data.run_id
+  const options = [...new Map((runs.data ?? []).map((run) => [run.run_id, run])).values()].map((run) => ({ value: run.run_id, label: isDemo(run.run_id) ? `Ukázka: ${scenarioLabel(run.scenario_id)}` : `${scenarioLabel(run.scenario_id)}, ${runTime(run)}` }))
   const selectRun = (id: string | null) => { if (id) { setRunId(id); if (USE_MOCK) setMockRun(id) } }
   const needsRun = ['/data', '/investigation', '/lab'].some((path) => location.pathname.startsWith(path))
   return (
@@ -65,7 +68,7 @@ function Shell() {
           </Group>
           <Group gap="xs" wrap="nowrap">
             {USE_MOCK && <Badge color="orange" variant="light">Ukázková data</Badge>}
-            <Select aria-label="Vybraný běh (dataset)" placeholder={runs.isLoading ? 'Načítám běhy…' : options.length ? 'Vyberte běh' : 'Zatím žádný běh'}
+            <Select aria-label="Vybraný běh (dataset)" placeholder={runs.isLoading ? 'Načítám případy…' : options.length ? 'Vyberte případ' : 'Zatím žádný případ'}
               value={runId || null} onChange={selectRun} data={options} w={{ base: 190, sm: 300 }} allowDeselect={false}
               leftSection={<Database size={14} />}
               renderOption={({ option }) => {
@@ -96,11 +99,9 @@ function Shell() {
         <div className="page">
           {runs.isError && <ErrorNote title="Backend neodpovídá, seznam běhů nelze načíst" error={runs.error} onRetry={() => void runs.refetch()} />}
           <ErrorBoundary resetKey={location.pathname + location.search}>
-            {needsRun && runs.data?.length === 0 ? (
-              <Empty icon={Database} title="Zatím tu není žádný dataset"
-                action={<NavLink to="/scenario" className="pill">Vytvořit první data</NavLink>}>
-                Nejdřív na stránce Scénář popište, co se ve firmě stalo, a nechte vygenerovat data.
-              </Empty>
+            {needsRun && runId && isDemo(runId) && <DemoBanner />}
+            {needsRun && !runId ? (
+              <NoCaseYet hasRuns={(runs.data?.length ?? 0) > 0} />
             ) : (
               <Routes>
                 <Route path="/" element={<HomePage />} />

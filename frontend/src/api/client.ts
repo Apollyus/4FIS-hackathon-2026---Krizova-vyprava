@@ -2,7 +2,7 @@
 // VITE_USE_MOCK=1 -> všechna volání jdou do src/mocks (práce bez backendu).
 import * as mocks from '../mocks/index.ts'
 import type {
-  AgentStatus, BlindRun, ChartResult, CleanupResult, RoleInfo, SweepResult,
+  AgentStatus, BlindRun, DemoInfo, ChartResult, CleanupResult, RoleInfo, SweepResult,
   AgentRun, BaselineSummary, CompareResult, CounterfactualRow, DecompRow, Findings,
   GroundTruth, GroupBy, Row, RunMeta, RunResult, Scenario, SchemaTable, StoryResult, TableInfo,
 } from './types.ts'
@@ -29,6 +29,8 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
 const post = <T,>(path: string, body: unknown) => http<T>(path, { method: 'POST', body: JSON.stringify(body) })
 
 export const api = {
+  demo: (): Promise<DemoInfo> => (USE_MOCK ? mocks.demo() : http('/demo')),
+  openDemo: (): Promise<DemoInfo> => (USE_MOCK ? mocks.demo() : post('/demo', {})),
   examples: (): Promise<Scenario[]> => (USE_MOCK ? mocks.examples() : http('/examples')),
   baseline: (scenario: Scenario): Promise<BaselineSummary> =>
     USE_MOCK ? mocks.baseline() : post('/baseline', scenario),
