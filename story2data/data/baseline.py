@@ -66,16 +66,27 @@ _CATEGORIES = [
 ]
 _BRANDS = ["Kvalita", "Domácí", "Selský", "Bio", "Classic", "Premium", "Rodinný", "Tradiční"]
 
-_SUPPLIERS = [
-    "Pekárny Morava a.s.", "Mlékárna Údolí s.r.o.", "FreshFarm a.s.", "Nápoje Bohemia s.r.o.",
-    "AgroVýběr s.r.o.", "Masokombinát Hradec a.s.", "Čistota CZ s.r.o.", "Zásobárna Plus a.s.",
-    "Mrazírny Sever s.r.o.", "Sladký svět s.r.o.", "Velkoobchod Vltava a.s.", "Lahůdky Novák s.r.o.",
-    "Gastro Partner s.r.o.", "Zelená zahrada s.r.o.", "Distribuce Jih a.s.", "Pražská obchodní s.r.o.",
-    "Moravia Food a.s.", "Horal Trade s.r.o.", "Polabí Agro a.s.", "EkoDodávky s.r.o.",
-    "Benada Distribuce s.r.o.", "Krkonošské výrobky s.r.o.", "Šumava Food a.s.", "Vysočina Mlýny a.s.",
-    "Hanácké potraviny s.r.o.", "Slezská distribuce a.s.", "Podještědí s.r.o.", "Labe Logistik a.s.",
-    "Česká spížka s.r.o.", "Brněnská velkoobchodní a.s.",
-]
+# Název dodavatele = co dodává (podle přiřazených kategorií) + místo + právní forma,
+# aby „dodavatel nápojů“ v příběhu odpovídal dodavateli, který se tak i jmenuje.
+_TRADE = {   # kategorie -> jak se jmenuje firma, která ji dodává
+    "Pečivo": "Pekárna", "Mléčné": "Mlékárna", "Nápoje": "Nápoje", "Ovoce a zelenina": "Zelinářství",
+    "Maso": "Masna", "Drogerie": "Drogerie", "Trvanlivé": "Potraviny", "Mražené": "Mrazírny",
+    "Sladkosti": "Cukrovinky", "Slané snacky": "Snacky", "Lahůdky": "Lahůdky", "Káva a čaj": "Pražírna",
+    "Dětské zboží": "Dětské zboží", "Zvířata": "Krmiva", "Alkohol": "Vinařství", "Pekařské suroviny": "Mlýny",
+    "Konzervy": "Konzervárna", "Zdravá výživa": "Zdravá výživa", "Domácnost": "Domácí potřeby", "Kosmetika": "Kosmetika",
+}
+_PLACES = ["Morava", "Vltava", "Bohemia", "Šumava", "Haná", "Labe", "Krkonoše", "Vysočina", "Polabí", "Slezsko",
+           "Brdy", "Jizera", "Beskydy", "Ohře", "Sázava", "Otava", "Dyje", "Svratka", "Berounka", "Podyjí",
+           "Pálava", "Kokořín", "Orlice", "Lužnice", "Jeseníky", "Chodsko", "Podřipsko", "Valašsko", "Slovácko", "Blaník"]
+
+
+def supplier_name(k: int, category_names: list[str]) -> str:
+    """„Pekárna a nápoje Vltava s.r.o.“ – deterministicky z indexu dodavatele a jeho kategorií."""
+    trades = [_TRADE.get(c, c) for c in category_names] or ["Velkoobchod"]
+    head = trades[0] + "".join(f" a {t[0].lower() + t[1:]}" for t in trades[1:3])
+    return f"{head} {_PLACES[k % len(_PLACES)]} {'a.s.' if k % 3 == 2 else 's.r.o.'}"
+
+
 _SEGMENTS = (["family", "single", "senior", "student"], [0.40, 0.25, 0.22, 0.13])
 
 # skryté parametry
@@ -167,13 +178,14 @@ def build_baseline(scenario: Scenario) -> Baseline:
     r = gen(seed, "baseline", _K_SUPPLIERS)
     sup_ids = [f"SUP{i + 1:02d}" for i in range(n_sup)]
     lead = r.integers(2, 6, size=n_sup)                       # 2–5 dní
-    suppliers = _df("suppliers", {
-        "supplier_id": sup_ids, "name": _SUPPLIERS[:n_sup],
-        "base_lead_time_days": lead, "reliability_rating": np.round(r.uniform(0.86, 0.99, size=n_sup), 2),
-    })
+    reliability = np.round(r.uniform(0.86, 0.99, size=n_sup), 2)
 
     # --- přiřazení dodavatel -> kategorie (a obráceně)
     sup_cats = assign_supplier_categories(n_sup, n_cat, gen(seed, "baseline", _K_ASSIGN))
+    suppliers = _df("suppliers", {
+        "supplier_id": sup_ids, "name": [supplier_name(k, [cats[ci][0] for ci in cs]) for k, cs in enumerate(sup_cats)],
+        "base_lead_time_days": lead, "reliability_rating": reliability,
+    })
     cat_sups: list[list[int]] = [[] for _ in range(n_cat)]
     for k, cs in enumerate(sup_cats):
         for ci in cs:
