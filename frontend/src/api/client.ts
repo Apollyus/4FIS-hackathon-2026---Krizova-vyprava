@@ -4,7 +4,7 @@ import * as mocks from '../mocks/index.ts'
 import type {
   BlindRun,
   AgentRun, BaselineSummary, CompareResult, CounterfactualRow, DecompRow, Findings,
-  GroundTruth, GroupBy, Row, RunMeta, RunResult, Scenario, SchemaTable, TableInfo,
+  GroundTruth, GroupBy, Row, RunMeta, RunResult, Scenario, SchemaTable, StoryResult, TableInfo,
 } from './types.ts'
 
 export const USE_MOCK = import.meta.env.VITE_USE_MOCK === '1'
@@ -34,6 +34,11 @@ export const api = {
     USE_MOCK ? mocks.baseline() : post('/baseline', scenario),
   interpret: (text: string, base?: Scenario): Promise<Scenario> =>
     USE_MOCK ? mocks.interpret(text) : post('/interpret', { text, base }),
+  // pár vět -> scénář + hotový běh (POST /api/story)
+  story: (text: string, force = false): Promise<StoryResult> =>
+    USE_MOCK
+      ? mocks.interpret(text).then(async (scenario) => ({ scenario, run: await mocks.createRun(scenario) }))
+      : post('/story', { text, force }),
   createRun: (scenario: Scenario, force = false): Promise<RunResult> =>
     USE_MOCK ? mocks.createRun(scenario) : post('/runs', { scenario, force }),
   listRuns: (): Promise<RunMeta[]> => (USE_MOCK ? mocks.listRuns() : http('/runs')),

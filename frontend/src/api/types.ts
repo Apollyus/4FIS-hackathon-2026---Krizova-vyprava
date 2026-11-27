@@ -55,6 +55,11 @@ export interface BlindRun extends RunMeta {
   has_answer: boolean            // agent už odpověděl (agent_answer.json existuje)
 }
 
+export interface StoryResult {
+  scenario: Scenario
+  run: RunResult
+}
+
 export interface RunMeta {
   run_id: string
   scenario_id: string
