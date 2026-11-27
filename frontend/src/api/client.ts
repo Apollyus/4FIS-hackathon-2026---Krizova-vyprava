@@ -8,12 +8,20 @@ import type {
 
 export const USE_MOCK = import.meta.env.VITE_USE_MOCK === '1'
 
+export function setMockRun(id: string): void {
+  mocks.selectRun(id)
+}
+
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api${path}`, {
-    headers: { 'Content-Type': 'application/json' },
     ...init,
+    headers: { 'Content-Type': 'application/json', ...init?.headers },
   })
-  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
+  if (!res.ok) {
+    let message = `${res.status} ${res.statusText}`
+    try { const body = await res.json() as { detail?: string }; if (body.detail) message = body.detail } catch { /* response is not JSON */ }
+    throw new Error(message)
+  }
   return res.json() as Promise<T>
 }
 
@@ -26,21 +34,21 @@ export const api = {
   interpret: (text: string, base?: Scenario): Promise<Scenario> =>
     USE_MOCK ? mocks.interpret(text) : post('/interpret', { text, base }),
   createRun: (scenario: Scenario, force = false): Promise<RunResult> =>
-    USE_MOCK ? mocks.createRun() : post('/runs', { scenario, force }),
+    USE_MOCK ? mocks.createRun(scenario) : post('/runs', { scenario, force }),
   listRuns: (): Promise<RunMeta[]> => (USE_MOCK ? mocks.listRuns() : http('/runs')),
   run: (id: string): Promise<{ meta: RunMeta; scenario: Scenario; checks: RunResult['checks'] }> =>
-    USE_MOCK ? mocks.run() : http(`/runs/${id}`),
+    USE_MOCK ? mocks.run(id) : http(`/runs/${encodeURIComponent(id)}`),
   schema: (): Promise<Record<string, SchemaTable>> => (USE_MOCK ? mocks.schema() : http('/schema')),
-  tables: (id: string): Promise<TableInfo[]> => (USE_MOCK ? mocks.tables() : http(`/runs/${id}/tables`)),
+  tables: (id: string): Promise<TableInfo[]> => (USE_MOCK ? mocks.tables() : http(`/runs/${encodeURIComponent(id)}/tables`)),
   tableRows: (id: string, name: string, limit = 200, offset = 0): Promise<Row[]> =>
-    USE_MOCK ? mocks.tableRows() : http(`/runs/${id}/tables/${name}?limit=${limit}&offset=${offset}`),
+    USE_MOCK ? mocks.tableRows(id, name, limit, offset) : http(`/runs/${encodeURIComponent(id)}/tables/${encodeURIComponent(name)}?limit=${limit}&offset=${offset}`),
   decompose: (id: string, by: GroupBy = 'total', freq: 'D' | 'W' = 'W'): Promise<DecompRow[]> =>
-    USE_MOCK ? mocks.decompose() : http(`/runs/${id}/decompose?by=${by}&freq=${freq}`),
-  investigate: (id: string): Promise<Findings> => (USE_MOCK ? mocks.investigate() : http(`/runs/${id}/investigate`)),
-  truth: (id: string): Promise<GroundTruth> => (USE_MOCK ? mocks.truth() : http(`/runs/${id}/truth`)),
+    USE_MOCK ? mocks.decompose(id, by) : http(`/runs/${encodeURIComponent(id)}/decompose?by=${by}&freq=${freq}`),
+  investigate: (id: string): Promise<Findings> => (USE_MOCK ? mocks.investigate(id) : http(`/runs/${encodeURIComponent(id)}/investigate`)),
+  truth: (id: string): Promise<GroundTruth> => (USE_MOCK ? mocks.truth(id) : http(`/runs/${encodeURIComponent(id)}/truth`)),
   counterfactual: (id: string, by: GroupBy = 'total'): Promise<CounterfactualRow[]> =>
-    USE_MOCK ? mocks.counterfactual() : http(`/runs/${id}/counterfactual?by=${by}`),
+    USE_MOCK ? mocks.counterfactual(id) : http(`/runs/${encodeURIComponent(id)}/counterfactual?by=${by}`),
   compare: (a: string, b: string): Promise<CompareResult> =>
-    USE_MOCK ? mocks.compare() : http(`/runs/${a}/compare/${b}`),
-  agent: (id: string): Promise<AgentRun> => (USE_MOCK ? mocks.agent() : http(`/runs/${id}/agent`)),
+    USE_MOCK ? mocks.compare(a, b) : http(`/runs/${encodeURIComponent(a)}/compare/${encodeURIComponent(b)}`),
+  agent: (id: string): Promise<AgentRun> => (USE_MOCK ? mocks.agent(id) : http(`/runs/${encodeURIComponent(id)}/agent`)),
 }
