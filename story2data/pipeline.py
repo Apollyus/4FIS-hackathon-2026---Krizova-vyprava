@@ -23,6 +23,11 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+try:
+    import fcntl                     # zámek mezi procesy (Linux/macOS); na Windows bez zámku
+except ImportError:                  # pragma: no cover
+    fcntl = None
+
 from story2data import config
 from story2data.data.baseline import build_baseline
 from story2data.data.build import build_dataset
@@ -57,6 +62,17 @@ def run(scenario: Scenario, force: bool = False) -> RunResult:
         return _load_cached(run_dir)
 
     config.RUNS_DIR.mkdir(parents=True, exist_ok=True)
+    # Velká firma potřebuje při generování jednotky GB RAM -> na serveru (víc uvicorn workerů)
+    # pouštíme generování po jednom, jinak dvě souběžná vyčerpají paměť (OOM kill).
+    with open(config.RUNS_DIR / ".generate.lock", "w") as lock:
+        if fcntl is not None:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        if (run_dir / "meta.json").exists() and not force:   # mezitím ho mohl dopočítat jiný request
+            return _load_cached(run_dir)
+        return _generate(scenario, run_id, run_dir)
+
+
+def _generate(scenario: Scenario, run_id: str, run_dir: Path) -> RunResult:
     tmp_dir = config.RUNS_DIR / f".{run_id}.tmp"
     shutil.rmtree(tmp_dir, ignore_errors=True)
     (tmp_dir / config.TRUTH_SUBDIR).mkdir(parents=True)
