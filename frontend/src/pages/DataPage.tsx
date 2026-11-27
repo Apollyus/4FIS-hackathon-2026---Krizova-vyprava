@@ -1,73 +1,232 @@
-// Data – 13/13 kontrol, ER diagram (React Flow), seznam tabulek, náhled řádků.  Vlastník: David.  Zadání: docs/tasks/03_david_ui.md
-import { Accordion, Alert, Badge, Button, Card, Group, Loader, Pagination, Select, Stack, Table, Text, Title } from '@mantine/core'
+// Data – kontroly konzistence, prohlížeč tabulek a ER diagram (React Flow).  Vlastník: David.  Zadání: docs/tasks/03_david_ui.md
+import { Accordion, Button, Pagination, Table, Tabs } from '@mantine/core'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { Background, Controls, Handle, Position, ReactFlow, type Edge, type Node, type NodeProps } from '@xyflow/react'
+import { Database, Download, Network, ShieldAlert, ShieldCheck, Table2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import { api } from '../api/client.ts'
-import type { Row, SchemaTable } from '../api/types.ts'
+import type { Row, SchemaTable, TableInfo } from '../api/types.ts'
+import { Empty, ErrorNote, Loading, Note, PageHeader, Panel, Tag } from '../components/ui.tsx'
+import { decimal, integer } from '../format.ts'
 import { useRunState } from '../RunState.tsx'
 
-type TableNodeData = { title: string; spec: SchemaTable }
+const PAGE_SIZE = 25
+const CSV_LIMIT = 20000 // API vrací nejvýš 1000 řádků na dotaz, celé miliony by se stahovaly desítky minut
+
+const LAYERS: { key: SchemaTable['layer']; label: string; color: string }[] = [
+  { key: 'dim', label: 'Číselníky', color: 'var(--series-1)' },
+  { key: 'master', label: 'Kmenová data', color: 'var(--series-3)' },
+  { key: 'event', label: 'Události', color: 'var(--series-2)' },
+  { key: 'derived', label: 'Odvozené', color: 'var(--series-7)' },
+]
+
+const TABLE_NAME: Record<string, string> = {
+  regions: 'Regiony', categories: 'Kategorie', stores: 'Prodejny', suppliers: 'Dodavatelé', products: 'Produkty', customers: 'Zákazníci',
+  store_visits_daily: 'Návštěvnost po dnech', inventory_daily: 'Zásoby po dnech', purchase_orders: 'Objednávky', deliveries: 'Dodávky',
+  transactions: 'Účtenky', transaction_items: 'Položky účtenek', complaints: 'Stížnosti', competitor_price_checks: 'Ceny konkurence',
+  marketing_campaigns: 'Reklamní kampaně', supplier_invoices: 'Faktury dodavatelů', nps_surveys: 'Průzkumy spokojenosti',
+}
+const tableName = (id: string) => TABLE_NAME[id] ?? id
+
+type TableNodeData = { id: string; spec: SchemaTable }
+
 function TableNode({ data }: NodeProps<Node<TableNodeData>>) {
-  return <><Handle type="target" position={Position.Left}/><Card withBorder padding="xs" w={220} shadow="sm"><Text fw={700} size="sm">{data.title}</Text>{Object.entries(data.spec.columns).map(([name,type])=><Text key={name} size="xs" fw={data.spec.pk.includes(name)?700:400}>{data.spec.pk.includes(name)?'🔑 ':''}{name}: {type}</Text>)}</Card><Handle type="source" position={Position.Right}/></>
+  const { id, spec } = data
+  const keys = Object.keys(spec.columns).filter((column) => spec.pk.includes(column) || column in spec.fks)
+  const rest = Object.keys(spec.columns).length - keys.length
+  const color = LAYERS.find((layer) => layer.key === spec.layer)?.color
+  return (
+    <div style={{ width: 210, background: 'var(--bg-card)', border: '1px solid var(--border-strong)', borderTop: `3px solid ${color}`, borderRadius: 8, padding: '8px 10px', cursor: 'pointer' }}>
+      <Handle type="target" position={Position.Left} />
+      <div style={{ fontSize: 14, fontWeight: 600 }}>{tableName(id)}</div>
+      <div className="hint" style={{ marginBottom: 4 }}>{id}</div>
+      {keys.map((column) => (
+        <div key={column} style={{ fontSize: 12, fontWeight: spec.pk.includes(column) ? 600 : 400 }}>
+          {column} <span className="hint">{spec.pk.includes(column) ? 'klíč' : 'odkaz'}</span>
+        </div>
+      ))}
+      {rest > 0 && <div className="hint">a dalších sloupců: {rest}</div>}
+      <Handle type="source" position={Position.Right} />
+    </div>
+  )
 }
 const nodeTypes = { table: TableNode }
-const layerLabel: Record<SchemaTable['layer'],string> = {dim:'Číselníky',master:'Kmenová data',event:'Události',derived:'Odvozené'}
-const layerColor: Record<SchemaTable['layer'],string> = {dim:'#e7f5ff',master:'#e6fcf5',event:'#fff4e6',derived:'#f3f0ff'}
+
+function Schema({ schema, onOpen }: { schema: Record<string, SchemaTable>; onOpen: (table: string) => void }) {
+  const nodes = useMemo<Node<TableNodeData>[]>(() => {
+    // sloupce podle vrstvy; nejvýš 4 tabulky pod sebou, aby se diagram vešel čitelně na obrazovku
+    const ROWS = 4, COL_W = 260, ROW_H = 160
+    const out: Node<TableNodeData>[] = []
+    let column = 0
+    for (const layer of LAYERS) {
+      const inLayer = Object.entries(schema).filter(([, spec]) => spec.layer === layer.key)
+      inLayer.forEach(([id, spec], i) => out.push({ id, type: 'table', data: { id, spec }, position: { x: (column + Math.floor(i / ROWS)) * COL_W, y: (i % ROWS) * ROW_H } }))
+      column += Math.max(1, Math.ceil(inLayer.length / ROWS))
+    }
+    return out
+  }, [schema])
+  const edges = useMemo<Edge[]>(() => Object.entries(schema).flatMap(([table, spec]) => Object.entries(spec.fks).map(([column, ref]) => ({
+    id: `${table}-${column}`, source: ref.split('.')[0], target: table, style: { stroke: 'var(--series-muted)' },
+  }))), [schema])
+  return (
+    <Panel icon={Network} title="Jak spolu tabulky souvisejí" subtitle="Kolečkem přiblížíte, tažením posunete. Kliknutím na tabulku otevřete její řádky.">
+      <div className="legend">{LAYERS.map((layer) => <span key={layer.key}><i className="dot" style={{ background: layer.color }} />{layer.label}</span>)}</div>
+      <div style={{ height: 640 }}>
+        <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView fitViewOptions={{ padding: 0.04 }} minZoom={0.25}
+          nodesConnectable={false} onNodeClick={(_, node) => onOpen(node.id)}>
+          <Background /><Controls showInteractive={false} />
+        </ReactFlow>
+      </div>
+    </Panel>
+  )
+}
+
+function saveFile(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+function ExportAll({ runId }: { runId: string }) {
+  const download = useMutation({ mutationFn: () => api.exportAll(runId), onSuccess: (blob) => saveFile(blob, `${runId}-csv.zip`) })
+  return (
+    <div className="stack tight">
+      <Button fullWidth leftSection={<Download size={14} />} loading={download.isPending} onClick={() => download.mutate()}>Stáhnout vše v CSV</Button>
+      {download.isPending && <p className="hint">Balím všechny tabulky, napoprvé to může trvat minutu.</p>}
+      {download.isError && <ErrorNote title="Export se nepodařil" error={download.error} />}
+    </div>
+  )
+}
+
+const csvCell = (value: unknown) => {
+  const text = String(value ?? '')
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+}
+
+function Preview({ runId, table, info, schema }: { runId: string; table: string; info?: TableInfo; schema?: SchemaTable }) {
+  const [page, setPage] = useState(1)
+  const rows = useQuery({ queryKey: ['tableRows', runId, table, PAGE_SIZE, page], queryFn: () => api.tableRows(runId, table, PAGE_SIZE, (page - 1) * PAGE_SIZE) })
+  const count = info?.rows ?? 0
+  const download = useMutation({
+    mutationFn: async () => {
+      const all: Row[] = []
+      for (let offset = 0; offset < Math.min(count, CSV_LIMIT); offset += 1000) all.push(...await api.tableRows(runId, table, 1000, offset))
+      const columns = Object.keys(all[0] ?? {})
+      const csv = [columns.join(','), ...all.map((row) => columns.map((column) => csvCell(row[column])).join(','))].join('\r\n')
+      // BOM, aby Excel poznal UTF-8 a nerozbil češtinu
+      saveFile(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }), `${table}.csv`)
+    },
+  })
+  const columns = Object.keys(rows.data?.[0] ?? {})
+  const numeric = (column: string) => /INT|REAL/i.test(schema?.columns[column] ?? '')
+  return (
+    <Panel icon={Table2} title={tableName(table)} subtitle={`${table}, ${integer(count)} řádků`}
+      actions={<Button variant="default" size="compact-sm" leftSection={<Download size={13} />} loading={download.isPending} disabled={!count} onClick={() => download.mutate()}>
+        {count > CSV_LIMIT ? `CSV: prvních ${integer(CSV_LIMIT)} řádků` : 'Stáhnout CSV'}
+      </Button>}>
+      {download.isError && <ErrorNote title="CSV se nepodařilo stáhnout" error={download.error} />}
+      {rows.isError ? <ErrorNote title="Řádky se nepodařilo načíst" error={rows.error} onRetry={() => void rows.refetch()} />
+        : !rows.data ? <p className="hint">Načítám řádky…</p>
+        : rows.data.length === 0 ? <p className="hint">Tabulka neobsahuje žádné řádky.</p>
+        : (
+          <Table.ScrollContainer minWidth={420}>
+            <Table className="data-table" highlightOnHover>
+              <Table.Thead><Table.Tr>{columns.map((c) => <Table.Th key={c} className={numeric(c) ? 'num' : ''}>{c}</Table.Th>)}</Table.Tr></Table.Thead>
+              <Table.Tbody>{rows.data.map((row, i) => <Table.Tr key={i}>{columns.map((c) => <Table.Td key={c} className={numeric(c) ? 'num' : ''}>{String(row[c] ?? '')}</Table.Td>)}</Table.Tr>)}</Table.Tbody>
+            </Table>
+          </Table.ScrollContainer>
+        )}
+      {count > PAGE_SIZE && <div className="row end"><Pagination size="sm" total={Math.ceil(count / PAGE_SIZE)} value={page} onChange={setPage} /></div>}
+    </Panel>
+  )
+}
 
 export default function DataPage() {
   const { runId } = useRunState()
+  const [tab, setTab] = useState<string | null>('tables')
   const [selected, setSelected] = useState('inventory_daily')
-  const [page, setPage] = useState(1)
-  const schema = useQuery({queryKey:['schema'],queryFn:api.schema})
-  const run = useQuery({queryKey:['run',runId],queryFn:()=>api.run(runId),enabled:!!runId})
-  const tables = useQuery({queryKey:['tables',runId],queryFn:()=>api.tables(runId),enabled:!!runId})
-  const rows = useQuery({queryKey:['tableRows',runId,selected,page],queryFn:()=>api.tableRows(runId,selected,25,(page-1)*25),enabled:!!runId})
-  const nodes = useMemo<Node<TableNodeData>[]>(()=>{
-    if(!schema.data)return []
-    // sloupce podle vrstvy (číselníky | kmenová | události | odvozené); max 3 tabulky pod sebou,
-    // jinak by vrstva událostí byla vysoký sloupec a fitView by diagram zmenšil k nečitelnosti
-    const ROWS=3, COL_W=260, ROW_H=215
-    const layers: SchemaTable['layer'][]=['dim','master','event','derived']
-    const byLayer=layers.map(layer=>Object.entries(schema.data!).filter(([,spec])=>spec.layer===layer))
-    const out: Node<TableNodeData>[]=[]
-    let col=0
-    byLayer.forEach(tablesInLayer=>{
-      tablesInLayer.forEach(([name,spec],i)=>out.push({id:name,type:'table',position:{x:(col+Math.floor(i/ROWS))*COL_W,y:(i%ROWS)*ROW_H},data:{title:name,spec},style:{background:layerColor[spec.layer],border:`1px solid #ced4da`,borderRadius:8,width:230}}))
-      col+=Math.max(1,Math.ceil(tablesInLayer.length/ROWS))+0.3
-    })
-    return out
-  },[schema.data])
-  const edges = useMemo<Edge[]>(()=>schema.data?Object.entries(schema.data).flatMap(([table,spec])=>Object.entries(spec.fks).map(([column,ref])=>({id:`${table}-${column}`,source:table,target:ref.split('.')[0],label:column,animated:false,style:{stroke:'#868e96'}}))):[],[schema.data])
-  const downloadCsv = async () => {
-    const all: Row[]=[]
-    const count=tables.data?.find(t=>t.name===selected)?.rows ?? 0
-    for(let offset=0;offset<count;offset+=500) all.push(...await api.tableRows(runId,selected,500,offset))
-    const cols=Object.keys(all[0]??{})
-    const csv=[cols.join(','),...all.map(row=>cols.map(col=>JSON.stringify(row[col]??'')).join(','))].join('\n')
-    const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download=`${selected}.csv`;link.click();URL.revokeObjectURL(url)
-  }
-  if(schema.isLoading)return <Stack><Title order={2}>Data</Title><Loader aria-label="Načítám schéma"/></Stack>
-  if(schema.isError)return <Alert color="red">Schéma se nepodařilo načíst: {schema.error.message}</Alert>
-  const passed=run.data?.checks.filter(check=>check.passed).length??0
+  const schema = useQuery({ queryKey: ['schema'], queryFn: api.schema })
+  const run = useQuery({ queryKey: ['run', runId], queryFn: () => api.run(runId), enabled: !!runId })
+  const tables = useQuery({ queryKey: ['tables', runId], queryFn: () => api.tables(runId), enabled: !!runId })
+  if (!runId) return <Empty icon={Database} title="Není vybraný žádný běh">Vyberte dataset v horní liště.</Empty>
+
+  const checks = run.data?.checks ?? []
+  const passed = checks.filter((check) => check.passed).length
+  const allPassed = checks.length > 0 && passed === checks.length
+  const totalRows = (tables.data ?? []).reduce((sum, table) => sum + table.rows, 0)
+  const seconds = run.data?.meta.timings.total
+  const open = (table: string) => { setSelected(table); setTab('tables') }
+
   return (
-    <Stack>
-      <Title order={2}>Data</Title>
-      {!runId ? <Alert color="yellow">Nejprve vyberte nebo vytvořte běh.</Alert> : run.isError ? <Alert color="red">{run.error.message}</Alert> : !run.data ? <Loader/> : <>
-        <Alert color={passed===13&&run.data.checks.length===13?'green':'orange'} title={<Group><Badge color={passed===13&&run.data.checks.length===13?'green':'orange'} size="lg">{passed}/{run.data.checks.length} kontrol</Badge><Text>kontroly konzistence</Text></Group>}>
-          {run.data.checks.length===13&&passed===13?'Všech 13 kontrol konzistence je v pořádku.':'Ne všechny kontroly prošly; výsledky zobrazuje seznam níže.'}
-        </Alert>
-        <Text size="sm" c="dimmed">Běh {run.data.meta.run_id} · celkem {run.data.meta.timings.total?.toFixed(2) ?? '—'} s</Text>
-        <Accordion variant="separated"><Accordion.Item value="checks"><Accordion.Control>Výsledky kontrol</Accordion.Control><Accordion.Panel><Stack gap="xs">{run.data.checks.map(check=><Group key={check.name}><Badge color={check.passed?'green':'red'}>{check.passed?'OK':'CHYBA'}</Badge><Text fw={600}>{check.name}</Text><Text size="sm" c="dimmed">{check.detail}</Text></Group>)}</Stack></Accordion.Panel></Accordion.Item></Accordion>
-        <Group gap="md">{(['dim','master','event','derived'] as const).map(layer=><Badge key={layer} style={{background:layerColor[layer],color:'#212529'}}>{layerLabel[layer]}</Badge>)}</Group>
-        <Card withBorder h={560} p={0}><ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView minZoom={0.25} onNodeClick={(_,node)=>{setSelected(node.id);setPage(1)}}><Background/><Controls/></ReactFlow></Card>
-        <Title order={3}>Tabulky</Title>
-        {tables.isError?<Alert color="red">{tables.error.message}</Alert>:!tables.data?<Loader/>:<Table.ScrollContainer minWidth={520}><Table striped highlightOnHover><Table.Thead><Table.Tr><Table.Th>Tabulka</Table.Th><Table.Th>Vrstva</Table.Th><Table.Th>Řádků</Table.Th><Table.Th/></Table.Tr></Table.Thead><Table.Tbody>{tables.data.map(table=><Table.Tr key={table.name} onClick={()=>{setSelected(table.name);setPage(1)}} style={{cursor:'pointer'}}><Table.Td>{table.name}</Table.Td><Table.Td>{layerLabel[table.layer]}</Table.Td><Table.Td>{table.rows.toLocaleString('cs-CZ')}</Table.Td><Table.Td><Button size="xs" variant="light" onClick={(e)=>{e.stopPropagation();setSelected(table.name);setPage(1)}}>Náhled</Button></Table.Td></Table.Tr>)}</Table.Tbody></Table></Table.ScrollContainer>}
-        <Card withBorder><Stack><Group justify="space-between"><Title order={4}>Náhled: {selected}</Title><Button variant="light" onClick={()=>void downloadCsv()}>Stáhnout CSV</Button></Group>
-          {rows.isError?<Alert color="red">{rows.error.message}</Alert>:!rows.data?<Loader/>:rows.data.length===0?<Text c="dimmed">Tabulka neobsahuje řádky.</Text>:<Table.ScrollContainer minWidth={500}><Table striped><Table.Thead><Table.Tr>{Object.keys(rows.data[0]).map(key=><Table.Th key={key}>{key}</Table.Th>)}</Table.Tr></Table.Thead><Table.Tbody>{rows.data.map((row,i)=><Table.Tr key={i}>{Object.values(row).map((value,j)=><Table.Td key={j}>{String(value??'')}</Table.Td>)}</Table.Tr>)}</Table.Tbody></Table></Table.ScrollContainer>}
-          <Group justify="space-between"><Select label="Tabulka" value={selected} onChange={(v)=>{if(v){setSelected(v);setPage(1)}}} data={(tables.data??[]).map(t=>({value:t.name,label:t.name}))}/><Pagination total={Math.max(1,Math.ceil((tables.data?.find(t=>t.name===selected)?.rows??0)/25))} value={page} onChange={setPage}/></Group>
-        </Stack></Card>
-      </>}
-    </Stack>
+    <>
+      <PageHeader icon={Database} title="Data" subtitle="Vygenerovaný dataset firmy. Nejdřív ověření, že tabulky do sebe sedí, potom jejich obsah.">
+        <div className="row">
+          {tables.data && <><Tag>{tables.data.length} tabulek</Tag><Tag>{integer(totalRows)} řádků</Tag></>}
+          {seconds !== undefined && <Tag>vytvořeno za {decimal(seconds, 1)} s</Tag>}
+        </div>
+      </PageHeader>
+
+      {run.isError ? <ErrorNote title="Běh se nepodařilo načíst" error={run.error} onRetry={() => void run.refetch()} />
+        : !run.data ? <Loading title="Načítám kontroly" />
+        : (
+          <Panel icon={allPassed ? ShieldCheck : ShieldAlert} title={`Prošlo ${passed} z ${checks.length} kontrol konzistence`}
+            subtitle={allPassed ? 'Sklady, účtenky, dodávky i ceny si navzájem odpovídají.' : 'Některé kontroly neprošly, podrobnosti najdete níže.'}>
+            {!allPassed && <Note tone="red" title="Neprošlo">{checks.filter((c) => !c.passed).map((c) => c.name).join(', ')}</Note>}
+            <Accordion variant="default" chevronPosition="left">
+              <Accordion.Item value="checks">
+                <Accordion.Control><span className="body-text">Zobrazit jednotlivé kontroly</span></Accordion.Control>
+                <Accordion.Panel>
+                  <div className="stack tight">{checks.map((check) => (
+                    <div className="row" key={check.name}><Tag tone={check.passed ? 'green' : 'red'}>{check.passed ? 'v pořádku' : 'chyba'}</Tag><b className="body-text">{check.name}</b><span className="hint">{check.detail}</span></div>
+                  ))}</div>
+                </Accordion.Panel>
+              </Accordion.Item>
+            </Accordion>
+          </Panel>
+        )}
+
+      <Tabs value={tab} onChange={setTab} keepMounted={false}>
+        <Tabs.List mb="sm">
+          <Tabs.Tab value="tables" leftSection={<Table2 size={14} />}>Tabulky</Tabs.Tab>
+          <Tabs.Tab value="schema" leftSection={<Network size={14} />}>Schéma</Tabs.Tab>
+        </Tabs.List>
+        <Tabs.Panel value="tables">
+          {tables.isError ? <ErrorNote title="Seznam tabulek se nepodařilo načíst" error={tables.error} onRetry={() => void tables.refetch()} />
+            : !tables.data ? <Loading title="Načítám tabulky" />
+            : (
+              <div className="master-detail">
+                <div className="stack">
+                <ExportAll runId={runId} />
+                <nav className="panel" aria-label="Seznam tabulek" style={{ padding: 8, gap: 2 }}>
+                  {LAYERS.map((layer) => {
+                    const inLayer = tables.data.filter((table) => table.layer === layer.key)
+                    if (!inLayer.length) return null
+                    return (
+                      <div key={layer.key}>
+                        <h3 className="section-title" style={{ padding: '8px 10px 4px' }}>{layer.label}</h3>
+                        {inLayer.map((table) => (
+                          <button type="button" key={table.name} className="list-item" aria-current={selected === table.name} onClick={() => setSelected(table.name)}>
+                            <span>{tableName(table.name)}</span><small>{integer(table.rows)}</small>
+                          </button>
+                        ))}
+                      </div>
+                    )
+                  })}
+                </nav>
+                </div>
+                <Preview key={selected} runId={runId} table={selected} info={tables.data.find((t) => t.name === selected)} schema={schema.data?.[selected]} />
+              </div>
+            )}
+        </Tabs.Panel>
+        <Tabs.Panel value="schema">
+          {schema.isError ? <ErrorNote title="Schéma se nepodařilo načíst" error={schema.error} onRetry={() => void schema.refetch()} />
+            : !schema.data ? <Loading title="Načítám schéma" />
+            : <Schema schema={schema.data} onOpen={open} />}
+        </Tabs.Panel>
+      </Tabs>
+    </>
   )
 }

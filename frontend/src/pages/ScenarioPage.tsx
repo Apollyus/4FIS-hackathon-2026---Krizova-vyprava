@@ -1,102 +1,197 @@
-// Scénář – Text příběhu → AI interpretace (status) → editovatelné parametry + časová osa → Generovat.  Vlastník: David.  Zadání: docs/tasks/03_david_ui.md
-import { Alert, Badge, Button, Card, Group, Loader, NumberInput, Select, Slider, Stack, Text, TextInput, Textarea, Title } from '@mantine/core'
+// Scénář – dvě cesty: „z pár vět“ (rovnou dataset) nebo krok po kroku (text → interpretace → úprava → generování).  Vlastník: David.  Zadání: docs/tasks/03_david_ui.md
+import { Accordion, Button, NumberInput, SegmentedControl, Select, TextInput, Textarea } from '@mantine/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState, type ChangeEvent } from 'react'
+import { ArrowRight, CalendarRange, MessageSquareText, PenLine, Plus, Settings2, Sparkles } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client.ts'
 import type { Scenario, ScenarioEvent } from '../api/types.ts'
+import EventEditor, { Timeline } from '../components/EventEditor.tsx'
+import { ErrorNote, Loading, Note, PageHeader, Panel, Tag } from '../components/ui.tsx'
+import { EVENT_KINDS, isValidDate } from '../events.ts'
 import { useRunState } from '../RunState.tsx'
+
+const QUICK_EXAMPLES = [
+  { label: 'Pozdní dodávky', text: 'Síť 20 prodejen v 5 regionech, data za rok 2025. Od května začne dodavatel mléčných výrobků postupně dodávat pozdě, až o 8 dní. Zároveň běží reklamní kampaň.' },
+  { label: 'Cenová válka', text: '12 prodejen ve 4 regionech, půl roku 2026. Od března konkurence v Brně zlevní o 15 %.' },
+  { label: 'Dvě příčiny najednou', text: '12 prodejen ve 4 regionech, půl roku 2026. Od března dodavatel nápojů dodává o 6 dní později. V dubnu navíc konkurence v Praze zlevní o 12 %.' },
+  { label: 'Nic se nestalo', text: '12 prodejen ve 4 regionech, půl roku 2026. Nic mimořádného se nestalo.' },
+]
+
+const EXAMPLE_LABEL: Record<string, string> = { supplier_delay: 'Zpoždění dodavatele', price_war: 'Cenová válka', combo: 'Kombinace', no_event: 'Nic se nestalo' }
+const STATUS = {
+  supported: { tone: 'green', label: 'Rozumím celému zadání' },
+  partial: { tone: 'amber', label: 'Rozumím jen části, zkontrolujte parametry' },
+  unsupported: { tone: 'red', label: 'Tomuto zadání nerozumím' },
+} as const
+
+// rozepsaná práce přežije přechod na jinou stránku a zpět
+const draft: { mode: string; quick: string; story: string; scenario: Scenario | null } = { mode: 'quick', quick: QUICK_EXAMPLES[0].text, story: '', scenario: null }
+
+function Interpretation({ scenario }: { scenario: Scenario }) {
+  const { status, notes, unsupported_parts: unsupported } = scenario.interpretation
+  const info = STATUS[status]
+  return (
+    <Note tone={info.tone} title={info.label}>
+      {notes.map((note) => <div key={note}>{note}</div>)}
+      {unsupported.length > 0 && <div><b>Tohle simulace neumí a vynechala:</b> {unsupported.join(', ')}</div>}
+    </Note>
+  )
+}
 
 export default function ScenarioPage() {
   const navigate = useNavigate()
   const { setRunId } = useRunState()
+  const queryClient = useQueryClient()
   const examples = useQuery({ queryKey: ['examples'], queryFn: api.examples })
-  const queryClient=useQueryClient()
-  const [scenario, setScenario] = useState<Scenario | null>(null)
-  const [dateDrafts, setDateDrafts] = useState<Record<string, string>>({})
-  const [story, setStory] = useState('Od března dodavatel SUP03 dodává se zpožděním a v kategoriích CAT01 a CAT02 dochází zboží.')
-  const baseline = useQuery({ queryKey: ['baseline', scenario?.seed, scenario?.company], queryFn: () => api.baseline(scenario!), enabled: !!scenario })
-  const interpret = useMutation({ mutationFn: () => api.interpret(story, scenario ?? undefined), onSuccess: setScenario })
-  const [quickText, setQuickText] = useState('Síť 20 prodejen v 5 regionech, data za rok 2025. Od května začne dodavatel mléčných výrobků postupně dodávat pozdě, až o 8 dní. Zároveň běží reklamní kampaň.')
-  const quick = useMutation({ mutationFn: () => api.story(quickText), onSuccess: (res) => { setScenario(res.scenario); void queryClient.invalidateQueries({queryKey:['runs']}); setRunId(res.run.run_id); navigate(`/investigation?run=${encodeURIComponent(res.run.run_id)}`) } })
-  const create = useMutation({ mutationFn: () => api.createRun(scenario!), onSuccess: (run) => { void queryClient.invalidateQueries({queryKey:['runs']}); setRunId(run.run_id); navigate(`/data?run=${encodeURIComponent(run.run_id)}`) } })
-  useEffect(() => { if (!scenario && examples.data?.length) setScenario(examples.data[0]) }, [examples.data, scenario])
-  const update = (change: (current: Scenario) => Scenario) => setScenario((current) => current ? change(current) : current)
-  const addEvent = () => update((s) => ({ ...s, events: [...s.events, { event_id:`E${s.events.length+1}`, type:'supplier_delay', role:'cause', start_day:59, ramp_days:7, duration_days:null, params:{supplier_id:'SUP03',max_delay_days:6} }] }))
-  const updateEvent = (index: number, change: (event: ScenarioEvent) => ScenarioEvent) => update((s) => ({ ...s, events:s.events.map((event,i)=>i===index?change(event):event) }))
-  if (examples.isError) return <Alert color="red" title="Scénáře se nepodařilo načíst">{examples.error.message}</Alert>
-  if (!examples.data || !scenario) return <Stack><Title order={2}>Scénář</Title><Loader aria-label="Načítám scénáře" /></Stack>
-  const statusColor = scenario.interpretation.status === 'supported' ? 'green' : scenario.interpretation.status === 'partial' ? 'orange' : 'red'
-  const statusLabel = scenario.interpretation.status === 'supported' ? 'podporováno' : scenario.interpretation.status === 'partial' ? 'částečně' : 'nepodporováno'
-  const periodStart = Date.parse(`${scenario.period.start}T00:00:00Z`)
-  const dayDate = (day:number) => Number.isFinite(periodStart) ? new Date(periodStart + day*86400000).toISOString().slice(0,10) : ''
-  // začátek události jako offset dne, oříznutý do období (scénář vyžaduje 0 <= start_day < days)
-  const dateDay = (date:string) => Math.min(scenario.period.days-1, Math.max(0, Math.round((Date.parse(`${date}T00:00:00Z`)-periodStart)/86400000)))
-  const dateInput = (key:string, committed:string, commit:(value:string)=>void) => ({
-    value: dateDrafts[key] ?? committed,
-    onChange: (e: ChangeEvent<HTMLInputElement>) => { const v=e.currentTarget.value; setDateDrafts(d=>({...d,[key]:v})); if(isValidDate(v)) commit(v) },
-    onBlur: () => setDateDrafts(d=>{ const next={...d}; delete next[key]; return next }),
-    error: dateDrafts[key]!==undefined && !isValidDate(dateDrafts[key]) ? 'Zadejte platné datum (rok 2000–2100)' : undefined,
+  const [mode, setMode] = useState(draft.mode)
+  const [quickText, setQuickText] = useState(draft.quick)
+  const [story, setStory] = useState(draft.story)
+  const [scenario, setScenario] = useState<Scenario | null>(draft.scenario)
+  const [interpreted, setInterpreted] = useState(false)
+  const [revision, setRevision] = useState(0) // po výměně scénáře se editory událostí založí znovu
+  const [openEvent, setOpenEvent] = useState<string | null>(null)
+  useEffect(() => { Object.assign(draft, { mode, quick: quickText, story, scenario }) }, [mode, quickText, story, scenario])
+
+  const replaceScenario = (next: Scenario) => { setScenario(next); setOpenEvent(null); setRevision((r) => r + 1) }
+  useEffect(() => {
+    if (scenario || !examples.data?.length) return
+    const first = examples.data.find((s) => s.scenario_id === 'supplier_delay') ?? examples.data[0]
+    setScenario(structuredClone(first))
+    setStory(first.interpretation.source_text)
+  }, [examples.data, scenario])
+
+  const baseline = useQuery({ queryKey: ['baseline', scenario?.seed, scenario?.company], queryFn: () => api.baseline(scenario!), enabled: !!scenario && mode === 'manual' })
+  const openRun = (runId: string, page: 'data' | 'investigation') => { setRunId(runId); navigate(`/${page}?run=${encodeURIComponent(runId)}`) }
+  const refreshRuns = () => queryClient.invalidateQueries({ queryKey: ['runs'] })
+
+  const interpret = useMutation({ mutationFn: () => api.interpret(story, scenario ?? undefined), onSuccess: (next) => { replaceScenario(next); setInterpreted(true) } })
+  const quick = useMutation({
+    mutationFn: () => api.story(quickText),
+    onSuccess: async (result) => {
+      replaceScenario(result.scenario)
+      await refreshRuns()
+      // když aplikace pochopila všechno, jde se rovnou vyšetřovat; jinak nejdřív ukážeme, co pochopila
+      if (result.scenario.interpretation.status === 'supported') openRun(result.run.run_id, 'investigation')
+    },
   })
+  const create = useMutation({ mutationFn: () => api.createRun(scenario!), onSuccess: async (run) => { await refreshRuns(); openRun(run.run_id, 'data') } })
+
+  const update = (change: (current: Scenario) => Scenario) => setScenario((current) => (current ? change(current) : current))
+  const addEvent = () => {
+    if (!scenario) return
+    const used = new Set(scenario.events.map((e) => e.event_id))
+    let n = 1
+    while (used.has(`E${n}`)) n++
+    const event: ScenarioEvent = { event_id: `E${n}`, type: 'supplier_delay', role: 'cause', start_day: Math.min(59, scenario.period.days - 1), ramp_days: 7, duration_days: null, params: { ...EVENT_KINDS.supplier_delay.defaults } }
+    update((s) => ({ ...s, events: [...s.events, event] }))
+    setOpenEvent(event.event_id) // novou událost rovnou rozbalíme
+  }
+
   return (
-    <Stack>
-      <Title order={2}>Scénář</Title>
-      <Card withBorder bg="blue.0"><Stack>
-        <Title order={3}>Vytvořit data z pár vět</Title>
-        <Text size="sm" c="dimmed">Popiš firmu (počet prodejen, regionů, období) a co se v ní stalo. Zbytek doplníme a rovnou vygenerujeme celý dataset.</Text>
-        <Textarea aria-label="Pár vět o firmě a příběhu" minRows={3} autosize value={quickText} onChange={(e)=>setQuickText(e.currentTarget.value)} />
-        <Group justify="space-between">
-          <Text size="xs" c="dimmed">Trvá 10–40 s podle velikosti firmy a délky období (simulace, kontrafaktuál, kontroly). Stejný text podruhé = okamžitě z cache.</Text>
-          <Button size="md" loading={quick.isPending} disabled={!quickText.trim()} onClick={()=>quick.mutate()}>Vytvořit data</Button>
-        </Group>
-        {quick.isError && <Alert color="red" title="Data se nepodařilo vytvořit">{quick.error.message}</Alert>}
-      </Stack></Card>
-      <Text fw={600} mt="sm">Nebo krok po kroku: interpretace → úprava parametrů → generování</Text>
-      <Textarea label="Příběh firmy" minRows={3} value={story} onChange={(e)=>setStory(e.currentTarget.value)} />
-      <Group>
-        <Select label="Vzorový příběh" placeholder="Vyberte příklad" data={examples.data.map((s)=>({value:s.scenario_id,label:s.scenario_id==='no_event'?'Nic se nestalo':s.scenario_id==='price_war'?'Cenová válka':s.scenario_id==='combo'?'Kombinace':'Dodavatelské zpoždění'}))}
-          value={scenario.scenario_id} onChange={(id)=>{const selected=examples.data.find((s)=>s.scenario_id===id); if(selected){setScenario(structuredClone(selected));setStory(selected.interpretation.source_text || (id==='no_event'?'Nic se nestalo.':`Událost ${selected.events[0]?.type ?? ''} od března.`))}}} />
-        <Button mt="xl" loading={interpret.isPending} onClick={()=>interpret.mutate()}>Interpretovat</Button>
-      </Group>
-      {interpret.isError && <Alert color="red">{interpret.error.message}</Alert>}
-      <Alert color={statusColor} title={<Group gap="xs">Interpretace <Badge color={statusColor}>{statusLabel}</Badge></Group>}>
-        {scenario.interpretation.notes.join(' ') || 'Interpretace připravena.'}{scenario.interpretation.unsupported_parts.length>0 && <Text mt="xs">Nepodporované části: {scenario.interpretation.unsupported_parts.join(', ')}</Text>}
-      </Alert>
-      <Card withBorder><Stack>
-        <Title order={3}>Parametry běhu</Title>
-        <Group grow><TextInput label="Firma" value={scenario.company.name} onChange={(e)=>update(s=>({...s,company:{...s.company,name:e.currentTarget.value}}))}/><TextInput label="Začátek období" type="date" {...dateInput('period', scenario.period.start, v=>update(s=>({...s,period:{...s.period,start:v}})))}/><NumberInput label="Délka období (dny)" min={28} max={730} value={scenario.period.days} onChange={(v)=>update(s=>({...s,period:{...s.period,days:Number(v)||180}}))}/></Group>
-        <Group grow><Select label="Obtížnost" data={['easy','medium','hard']} value={scenario.difficulty} onChange={(v)=>v&&update(s=>({...s,difficulty:v as Scenario['difficulty']}))}/><NumberInput label="Seed" value={scenario.seed} onChange={(v)=>update(s=>({...s,seed:Number(v)||0}))}/></Group>
-      </Stack></Card>
-      <Group justify="space-between"><Title order={3}>Události</Title><Button variant="light" onClick={addEvent}>Přidat událost</Button></Group>
-      {baseline.isError && <Alert color="red">Výběr entit se nepodařilo načíst: {baseline.error.message}</Alert>}
-      {scenario.events.map((event,index)=>{
-        const param = event.type==='supplier_delay' ? 'max_delay_days' : event.type==='competitor_price_war' ? 'price_cut_pct' : 'traffic_uplift_pct'
-        const entityKey = event.type==='supplier_delay'?'supplier_id':event.type==='competitor_price_war'?'region_id':'region_id'
-        const ALL='__all__'
-        const entities = event.type==='supplier_delay' ? baseline.data?.suppliers.map(x=>({value:x.supplier_id,label:`${x.supplier_id} · ${x.name}`})) : [...(event.type==='marketing_campaign'?[{value:ALL,label:'Celá síť'}]:[]),...(baseline.data?.regions.map(x=>({value:x.region_id,label:`${x.region_id} · ${x.name}`}))??[])]
-        const currentValue = Number(event.params[param] ?? 6)
-        const eventEnd = Math.min(100,((event.start_day+(event.duration_days ?? scenario.period.days))/scenario.period.days)*100)
-        return <Card withBorder key={event.event_id}><Stack>
-          <Group justify="space-between"><Text fw={700}>{event.event_id}</Text><Button color="red" variant="subtle" onClick={()=>update(s=>({...s,events:s.events.filter((_,i)=>i!==index)}))}>Odebrat</Button></Group>
-          <Group grow><Select label="Typ události" data={[{value:'supplier_delay',label:'Zpoždění dodavatele'},{value:'competitor_price_war',label:'Cenová válka'},{value:'marketing_campaign',label:'Marketingová kampaň'}]} value={event.type} onChange={(v)=>v&&updateEvent(index,e=>({...e,type:v as ScenarioEvent['type'],params:(v==='supplier_delay'?{supplier_id:'SUP03',max_delay_days:6}:v==='competitor_price_war'?{region_id:'REG2',price_cut_pct:15}:{traffic_uplift_pct:12,region_id:null}) as ScenarioEvent['params']}))}/>
-            <Select label="Entita" data={entities ?? []} value={event.params[entityKey]==null&&event.type==='marketing_campaign'?ALL:String(event.params[entityKey] ?? '')} onChange={(v)=>v&&updateEvent(index,e=>({...e,params:{...e.params,[entityKey]:v===ALL?null:v}}))}/>
-            <TextInput label="Začátek" type="date" {...dateInput(`event-${event.event_id}`, dayDate(event.start_day), v=>updateEvent(index,x=>({...x,start_day:dateDay(v)})))}/></Group>
-          <Group grow><NumberInput label="Náběh (dny)" min={0} value={event.ramp_days} onChange={(v)=>updateEvent(index,e=>({...e,ramp_days:Number(v)||0}))}/><NumberInput label="Trvání (dny, 0 = do konce)" min={0} value={event.duration_days ?? 0} onChange={(v)=>updateEvent(index,e=>({...e,duration_days:Number(v)>0?Number(v):null}))}/><Text fw={600}>{param}: {currentValue}</Text></Group>
-          <Slider label="Síla události" min={0} max={event.type==='supplier_delay'?14:40} value={currentValue} onChange={(v)=>updateEvent(index,e=>({...e,params:{...e.params,[param]:v}}))}/>
-          <Select label="Role" data={[{value:'cause',label:'Příčina'},{value:'decoy',label:'Falešná stopa'}]} value={event.role} onChange={(v)=>v&&updateEvent(index,e=>({...e,role:v as ScenarioEvent['role']}))}/>
-          <div aria-label="Časová osa událostí" style={{height:18,background:'#edf0f3',borderRadius:9,overflow:'hidden'}}><div style={{marginLeft:`${event.start_day/scenario.period.days*100}%`,width:`${Math.max(2,eventEnd-event.start_day/scenario.period.days*100)}%`,height:'100%',background:event.role==='decoy'?'#adb5bd':'#4c6ef5'}}/></div>
-        </Stack></Card>
-      })}
-      {create.isError && <Alert color="red">Běh se nepodařilo vytvořit: {create.error.message}</Alert>}
-      <Group justify="flex-end"><Button size="md" loading={create.isPending} onClick={()=>create.mutate()}>Generovat data</Button></Group>
-      {create.data && <Text size="sm">Běh: {create.data.run_id} · {Object.entries(create.data.timings).map(([k,v])=>`${k} ${v.toFixed(2)} s`).join(' · ')}</Text>}
-    </Stack>
+    <>
+      <PageHeader icon={PenLine} title="Scénář" subtitle="Popište, co se ve firmě stalo. Aplikace nasimuluje firmu den po dni a vytvoří propojená data, ve kterých ten příběh jde dohledat.">
+        <SegmentedControl value={mode} onChange={setMode} data={[{ value: 'quick', label: 'Z pár vět' }, { value: 'manual', label: 'Krok po kroku' }]} />
+      </PageHeader>
+
+      {mode === 'quick' && <>
+        <Panel icon={Sparkles} title="Co se ve firmě stalo?" subtitle="Napište velikost sítě, období a události. Co neuvedete, doplníme.">
+          <Textarea aria-label="Popis firmy a událostí" autosize minRows={4} value={quickText} onChange={(e) => setQuickText(e.currentTarget.value)} disabled={quick.isPending} />
+          <div className="row">
+            <span className="hint">Vyzkoušejte:</span>
+            {QUICK_EXAMPLES.map((example) => (
+              <button type="button" className="pill" key={example.label} aria-pressed={quickText === example.text} disabled={quick.isPending} onClick={() => setQuickText(example.text)}>{example.label}</button>
+            ))}
+          </div>
+          <div className="row between">
+            <span className="hint">Trvá 10 až 40 sekund podle velikosti firmy. Stejný text se podruhé načte hned.</span>
+            <Button loading={quick.isPending} disabled={!quickText.trim()} onClick={() => quick.mutate()} rightSection={<ArrowRight size={15} />}>Vytvořit data</Button>
+          </div>
+        </Panel>
+        {quick.isPending && <Loading timer title="Simuluji firmu a vytvářím dataset" text="Počítá se i svět bez událostí a 13 kontrol konzistence." />}
+        {quick.isError && <ErrorNote title="Data se nepodařilo vytvořit" error={quick.error} onRetry={() => quick.mutate()} />}
+        {quick.data && !quick.isPending && (
+          <Panel title="Data jsou vytvořená" subtitle="Takhle jsme zadání pochopili:">
+            <Interpretation scenario={quick.data.scenario} />
+            {quick.data.scenario.events.length > 0 ? <Timeline scenario={quick.data.scenario} /> : <p className="body-text">Žádná událost, vznikl klidný svět bez zásahů.</p>}
+            <div className="row end">
+              <Button variant="default" onClick={() => setMode('manual')}>Upravit parametry</Button>
+              <Button variant="default" onClick={() => openRun(quick.data.run.run_id, 'data')}>Prohlédnout data</Button>
+              <Button onClick={() => openRun(quick.data.run.run_id, 'investigation')} rightSection={<ArrowRight size={15} />}>Začít vyšetřovat</Button>
+            </div>
+          </Panel>
+        )}
+      </>}
+
+      {mode === 'manual' && (
+        examples.isError ? <ErrorNote title="Vzorové scénáře se nepodařilo načíst" error={examples.error} onRetry={() => void examples.refetch()} />
+          : !examples.data || !scenario ? <Loading title="Načítám scénáře" />
+          : <>
+            <Panel icon={MessageSquareText} title="1. Příběh" subtitle="Vyberte vzor, nebo popište vlastní situaci a nechte ji převést na parametry.">
+              <div className="row">
+                <span className="hint">Vzory:</span>
+                {examples.data.map((example) => (
+                  <button type="button" className="pill" key={example.scenario_id} aria-pressed={scenario.scenario_id === example.scenario_id}
+                    onClick={() => { replaceScenario(structuredClone(example)); setStory(example.interpretation.source_text); setInterpreted(false) }}>
+                    {EXAMPLE_LABEL[example.scenario_id] ?? example.scenario_id}
+                  </button>
+                ))}
+              </div>
+              <Textarea aria-label="Příběh firmy" autosize minRows={3} value={story} onChange={(e) => setStory(e.currentTarget.value)} />
+              <div className="row end"><Button variant="default" leftSection={<Sparkles size={14} />} loading={interpret.isPending} disabled={!story.trim()} onClick={() => interpret.mutate()}>Převést na parametry</Button></div>
+              {interpret.isError && <ErrorNote title="Text se nepodařilo převést" error={interpret.error} />}
+              {interpreted && !interpret.isPending && <Interpretation scenario={scenario} />}
+            </Panel>
+
+            <Panel icon={Settings2} title="2. Firma a období">
+              <div className="grid-fields">
+                <TextInput label="Název firmy" value={scenario.company.name} onChange={(e) => { const name = e.currentTarget.value; update((s) => ({ ...s, company: { ...s.company, name } })) }} />
+                <PeriodStart key={revision} value={scenario.period.start} onCommit={(start) => update((s) => ({ ...s, period: { ...s.period, start } }))} />
+                <NumberInput label="Délka období (dny)" min={28} max={730} value={scenario.period.days} onChange={(v) => update((s) => ({ ...s, period: { ...s.period, days: Number(v) || 180 } }))} />
+                <Select label="Obtížnost" allowDeselect={false} value={scenario.difficulty}
+                  data={[{ value: 'easy', label: 'Lehká' }, { value: 'medium', label: 'Střední' }, { value: 'hard', label: 'Těžká' }]}
+                  onChange={(v) => v && update((s) => ({ ...s, difficulty: v as Scenario['difficulty'] }))} />
+                <NumberInput label="Číslo náhody (seed)" value={scenario.seed} onChange={(v) => update((s) => ({ ...s, seed: Number(v) || 0 }))} />
+              </div>
+              <p className="hint">Vyšší obtížnost znamená víc šumu v datech. Stejné číslo náhody dá pokaždé stejná data.</p>
+            </Panel>
+
+            <Panel icon={CalendarRange} title="3. Události" subtitle="Co se stane a kdy. Kliknutím na událost ji upravíte."
+              actions={<Button variant="default" size="compact-sm" leftSection={<Plus size={14} />} onClick={addEvent}>Přidat událost</Button>}>
+              {scenario.events.length > 0 ? <Timeline scenario={scenario} baseline={baseline.data} />
+                : <p className="body-text">Žádná událost. Vznikne klidný svět, na kterém jde ověřit, že analýza nehlásí falešný poplach.</p>}
+              {baseline.isError && <ErrorNote title="Seznam dodavatelů a regionů se nepodařilo načíst" error={baseline.error} onRetry={() => void baseline.refetch()} />}
+              {scenario.events.length > 0 && (
+                <Accordion variant="separated" chevronPosition="right" value={openEvent} onChange={setOpenEvent}>
+                  {scenario.events.map((event, index) => (
+                    <EventEditor key={`${revision}-${event.event_id}`} event={event} scenario={scenario} baseline={baseline.data}
+                      onChange={(next) => update((s) => ({ ...s, events: s.events.map((e, i) => (i === index ? next : e)) }))}
+                      onRemove={() => update((s) => ({ ...s, events: s.events.filter((_, i) => i !== index) }))} />
+                  ))}
+                </Accordion>
+              )}
+            </Panel>
+
+            {create.isPending && <Loading timer title="Simuluji firmu a vytvářím dataset" text="Obvykle to trvá kolem 20 sekund." />}
+            {create.isError && <ErrorNote title="Data se nepodařilo vytvořit" error={create.error} onRetry={() => create.mutate()} />}
+            <div className="panel action-bar">
+              <div className="row">
+                <Tag>{scenario.company.n_stores} prodejen</Tag><Tag>{scenario.period.days} dní</Tag><Tag>událostí: {scenario.events.length}</Tag>
+              </div>
+              <Button loading={create.isPending} onClick={() => create.mutate()} rightSection={<ArrowRight size={15} />}>Vytvořit data</Button>
+            </div>
+          </>
+      )}
+    </>
   )
 }
 
-// Platné datum z <input type="date">: celé YYYY-MM-DD a rozumný rok (při psaní roku chodí i "0002-01-01").
-function isValidDate(v: string) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false
-  const year = Number(v.slice(0, 4))
-  return year >= 2000 && year <= 2100 && Number.isFinite(Date.parse(`${v}T00:00:00Z`))
+function PeriodStart({ value, onCommit }: { value: string; onCommit: (value: string) => void }) {
+  const [typed, setTyped] = useState<string | null>(null)
+  return (
+    <TextInput label="Začátek období" type="date" value={typed ?? value}
+      error={typed !== null && !isValidDate(typed) ? 'Zadejte platné datum (rok 2000–2100)' : undefined}
+      onChange={(e) => { const next = e.currentTarget.value; setTyped(next); if (isValidDate(next)) onCommit(next) }}
+      onBlur={() => setTyped(null)} />
+  )
 }

@@ -1,7 +1,10 @@
 // Kostra aplikace. Vlastník: David. Zadání: docs/tasks/03_david_ui.md
-import { Alert, AppShell, Badge, Group, NavLink, Select, Title } from '@mantine/core'
+import { ActionIcon, AppShell, Badge, Burger, Group, Select, useComputedColorScheme, useMantineColorScheme } from '@mantine/core'
+import { useDisclosure } from '@mantine/hooks'
 import { useQuery } from '@tanstack/react-query'
-import { NavLink as RouterLink, Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { Bot, Database, FlaskConical, Moon, PenLine, Search, SearchCheck, Sun } from 'lucide-react'
+import { useEffect } from 'react'
+import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 
 import AgentPage from './pages/AgentPage.tsx'
 import DataPage from './pages/DataPage.tsx'
@@ -10,55 +13,103 @@ import LabPage from './pages/LabPage.tsx'
 import ScenarioPage from './pages/ScenarioPage.tsx'
 import { RunStateProvider, useRunState } from './RunState.tsx'
 import ErrorBoundary from './ErrorBoundary.tsx'
+import { Empty, ErrorNote } from './components/ui.tsx'
+import { runTime, scenarioLabel } from './names.ts'
 import { api, setMockRun, USE_MOCK } from './api/client.ts'
 
 const NAV = [
-  { to: '/scenario', label: '1. Scénář' },
-  { to: '/data', label: '2. Data' },
-  { to: '/investigation', label: '3. Vyšetřování' },
-  { to: '/lab', label: '4. Lab' },
-  { to: '/agent', label: '5. Agent' },
+  { to: '/scenario', label: 'Scénář', icon: PenLine },
+  { to: '/data', label: 'Data', icon: Database },
+  { to: '/investigation', label: 'Vyšetřování', icon: Search },
+  { to: '/lab', label: 'Lab', icon: FlaskConical },
+  { to: '/agent', label: 'Agent', icon: Bot },
 ]
 
 export default function App() {
   return <RunStateProvider><Shell /></RunStateProvider>
 }
 
+function ThemeToggle() {
+  const { setColorScheme } = useMantineColorScheme()
+  const scheme = useComputedColorScheme('light')
+  useEffect(() => { document.documentElement.dataset.theme = scheme }, [scheme])
+  const dark = scheme === 'dark'
+  return (
+    <ActionIcon variant="default" size={32} radius="sm" onClick={() => setColorScheme(dark ? 'light' : 'dark')}
+      aria-label={dark ? 'Přepnout na světlý režim' : 'Přepnout na tmavý režim'} title={dark ? 'Světlý režim' : 'Tmavý režim'}>
+      {dark ? <Sun size={15} /> : <Moon size={15} />}
+    </ActionIcon>
+  )
+}
+
 function Shell() {
-  const { pathname } = useLocation()
+  const location = useLocation()
   const { runId, setRunId } = useRunState()
   const runs = useQuery({ queryKey: ['runs'], queryFn: api.listRuns })
+  const [menuOpen, menu] = useDisclosure(false)
+  // mock umí vrátit stejný běh dvakrát a Select na duplicitě spadne
+  const options = [...new Map((runs.data ?? []).map((run) => [run.run_id, run])).values()].map((run) => ({ value: run.run_id, label: `${scenarioLabel(run.scenario_id)}, ${runTime(run)}` }))
   const selectRun = (id: string | null) => { if (id) { setRunId(id); if (USE_MOCK) setMockRun(id) } }
+  const needsRun = ['/data', '/investigation', '/lab'].some((path) => location.pathname.startsWith(path))
   return (
-    <AppShell header={{ height: 56 }} navbar={{ width: 220, breakpoint: 'sm' }} padding="md">
-      <AppShell.Header>
-        <Group h="100%" px="md" justify="space-between">
-          <Title order={3}>Story2Data</Title>
-          <Group>
-            {USE_MOCK && <Badge color="orange">demo data</Badge>}
-            <Select aria-label="Vybraný běh" placeholder="Vyberte běh" value={runId || null} onChange={selectRun}
-              data={(runs.data ?? []).map((run) => ({ value: run.run_id, label: run.scenario_id }))} w={210} searchable />
+    <AppShell header={{ height: 56 }} navbar={{ width: 232, breakpoint: 'sm', collapsed: { mobile: !menuOpen } }} padding="md">
+      <AppShell.Header className="shell-header">
+        <Group h="100%" px="md" justify="space-between" wrap="nowrap" gap="sm">
+          <Group gap="sm" wrap="nowrap">
+            <Burger opened={menuOpen} onClick={menu.toggle} hiddenFrom="sm" size="sm" aria-label="Menu" />
+            <span className="brand"><span className="icon-square" style={{ width: 30, height: 30 }}><SearchCheck size={17} aria-hidden /></span><Group component="span" visibleFrom="xs">Story2Data</Group></span>
+          </Group>
+          <Group gap="xs" wrap="nowrap">
+            {USE_MOCK && <Badge color="orange" variant="light">Ukázková data</Badge>}
+            <Select aria-label="Vybraný běh (dataset)" placeholder={runs.isLoading ? 'Načítám běhy…' : options.length ? 'Vyberte běh' : 'Zatím žádný běh'}
+              value={runId || null} onChange={selectRun} data={options} w={{ base: 190, sm: 300 }} searchable allowDeselect={false}
+              nothingFoundMessage="Žádný běh neodpovídá" leftSection={<Database size={14} />}
+              renderOption={({ option }) => {
+                const run = runs.data?.find((item) => item.run_id === option.value)
+                return (
+                  <div>
+                    <div>{option.label}</div>
+                    {run && <div className="hint">seed {run.seed}, kód {run.run_id.split('-').pop()}</div>}
+                  </div>
+                )
+              }} />
+            <ThemeToggle />
           </Group>
         </Group>
       </AppShell.Header>
-      <AppShell.Navbar p="xs">
-        {NAV.map((n) => (
-          <NavLink key={n.to} component={RouterLink} to={n.to} label={n.label} active={pathname.startsWith(n.to)} />
-        ))}
+      <AppShell.Navbar p="xs" className="shell-nav">
+        <nav className="nav-list" aria-label="Hlavní navigace">
+          {NAV.map(({ to, label, icon: Icon }) => (
+            // `search` se zachovává, jinak by se po přepnutí stránky ztratil vybraný běh
+            <NavLink key={to} to={{ pathname: to, search: location.search }} className="nav-item" onClick={menu.close}>
+              <Icon size={16} aria-hidden />
+              <span>{label}</span>
+            </NavLink>
+          ))}
+        </nav>
       </AppShell.Navbar>
-      <AppShell.Main>
-        {runs.isError&&<Alert color="red" mb="md">Seznam běhů nelze načíst: {runs.error.message}</Alert>}
-        <ErrorBoundary resetKey={pathname}>
-        <Routes>
-          <Route path="/" element={<Navigate to="/scenario" replace />} />
-          <Route path="/scenario" element={<ScenarioPage />} />
-          <Route path="/data" element={<DataPage />} />
-          <Route path="/investigation" element={<InvestigationPage />} />
-          <Route path="/lab" element={<LabPage />} />
-          <Route path="/agent" element={<AgentPage />} />
-          <Route path="*" element={<Alert color="yellow">Tato stránka neexistuje. Vyberte obrazovku v navigaci.</Alert>} />
-        </Routes>
-        </ErrorBoundary>
+      <AppShell.Main className="shell-main">
+        <div className="page">
+          {runs.isError && <ErrorNote title="Backend neodpovídá, seznam běhů nelze načíst" error={runs.error} onRetry={() => void runs.refetch()} />}
+          <ErrorBoundary resetKey={location.pathname + location.search}>
+            {needsRun && runs.data?.length === 0 ? (
+              <Empty icon={Database} title="Zatím tu není žádný dataset"
+                action={<NavLink to="/scenario" className="pill">Vytvořit první data</NavLink>}>
+                Nejdřív na stránce Scénář popište, co se ve firmě stalo, a nechte vygenerovat data.
+              </Empty>
+            ) : (
+              <Routes>
+                <Route path="/" element={<Navigate to={{ pathname: '/scenario', search: location.search }} replace />} />
+                <Route path="/scenario" element={<ScenarioPage />} />
+                <Route path="/data" element={<DataPage key={runId} />} />
+                <Route path="/investigation" element={<InvestigationPage key={runId} />} />
+                <Route path="/lab" element={<LabPage key={runId} />} />
+                <Route path="/agent" element={<AgentPage />} />
+                <Route path="*" element={<Empty icon={Search} title="Tato stránka neexistuje">Vyberte obrazovku v menu.</Empty>} />
+              </Routes>
+            )}
+          </ErrorBoundary>
+        </div>
       </AppShell.Main>
     </AppShell>
   )

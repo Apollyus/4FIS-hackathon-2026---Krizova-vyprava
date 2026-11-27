@@ -12,12 +12,17 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import sqlite3
+import tempfile
+import threading
+import zipfile
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from story2data import config
@@ -284,6 +289,34 @@ def table_rows(run_id: str, name: str, limit: int = Query(200, ge=1, le=1000), o
         raise HTTPException(500, f"Řádky tabulky nelze načíst: {exc}") from exc
     finally:
         connection.close()
+
+
+_export_lock = threading.Lock()
+
+
+@app.get("/api/runs/{run_id}/export.zip")
+def export_zip(run_id: str) -> FileResponse:
+    """Všechny tabulky datasetu jako CSV v jednom ZIPu. Hotový ZIP se uloží do složky běhu."""
+    from story2data.data.store import export_csv
+
+    directory = run_dir(run_id)
+    if not (directory / "dataset.sqlite").exists():
+        raise HTTPException(404, f"Dataset běhu {run_id} nebyl nalezen")
+    target = directory / "dataset_csv.zip"
+    with _export_lock:                       # dva souběžné exporty by si přepisovaly soubory
+        if not target.exists():
+            partial = target.with_suffix(".part")
+            try:
+                with tempfile.TemporaryDirectory(dir=directory) as tmp, zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
+                    # export_csv píše do <složka>/dataset_csv – dočasná složka nenechá v běhu stovky MB navíc
+                    os.link(directory / "dataset.sqlite", Path(tmp) / "dataset.sqlite")
+                    for table in sorted(export_csv(Path(tmp)).glob("*.csv")):
+                        archive.write(table, table.name)
+                partial.replace(target)
+            except (OSError, sqlite3.Error) as exc:
+                partial.unlink(missing_ok=True)
+                raise HTTPException(500, f"Export do CSV se nepodařil: {exc}") from exc
+    return FileResponse(target, media_type="application/zip", filename=f"{run_id}-csv.zip")
 
 
 # ---------- analytika ----------

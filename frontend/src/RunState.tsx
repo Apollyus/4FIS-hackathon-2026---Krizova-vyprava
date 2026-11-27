@@ -15,8 +15,9 @@ export function RunStateProvider({ children }: { children: ReactNode }) {
   },[params,runs.data,setParams])
   const value = useMemo<RunStateValue>(() => ({
     runId: params.get('run') ?? '', compareRunId: params.get('compare') ?? '',
-    setRunId: (id) => setParams((current) => { const next = new URLSearchParams(current); next.set('run', id); return next }),
-    setCompareRunId: (id) => setParams((current) => { const next = new URLSearchParams(current); next.set('compare', id); return next }),
+    // jiný hlavní běh -> staré porovnání s ním nesouvisí
+    setRunId: (id) => setParams((current) => { const next = new URLSearchParams(current); if (next.get('run') !== id) next.delete('compare'); next.set('run', id); return next }),
+    setCompareRunId: (id) => setParams((current) => { const next = new URLSearchParams(current); if (id) next.set('compare', id); else next.delete('compare'); return next }),
   }), [params, setParams])
   return <RunState.Provider value={value}>{children}</RunState.Provider>
 }

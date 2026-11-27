@@ -1,0 +1,123 @@
+// Verdikt: závěr analýzy z dat nahoře na Vyšetřování (co se stalo, kdy, kde a proč).
+import { Accordion } from '@mantine/core'
+import { Check, TriangleAlert } from 'lucide-react'
+import type { Findings, Hypothesis } from '../api/types.ts'
+import { causeLabel, longDate, signedPct } from '../format.ts'
+import type { useNames } from '../names.ts'
+import { Panel, Tag } from './ui.tsx'
+
+type Names = ReturnType<typeof useNames>
+
+/** Kdy se v datech objevila první stopa dané příčiny. */
+export function detectedDate(finding: Findings, hypothesis?: Hypothesis) {
+  return finding.mechanisms.find((m) => m.group === hypothesis?.entity)?.date
+    ?? finding.localized.find((m) => m.group === hypothesis?.entity)?.date
+    ?? finding.symptom?.date ?? finding.localized[0]?.date
+}
+
+function Score({ value, strong }: { value: number; strong: boolean }) {
+  const percent = Math.round(value * 100)
+  return (
+    <span className="row" title="Jak dobře data odpovídají této příčině (není to pravděpodobnost)">
+      <span className={`meter ${strong ? '' : 'muted'}`} aria-hidden><span style={{ width: `${percent}%` }} /></span>
+      <span className="hint">shoda s daty {percent} %</span>
+    </span>
+  )
+}
+
+function Evidence({ hypothesis, names }: { hypothesis: Hypothesis; names: Names }) {
+  return (
+    <ul className="evidence">
+      {hypothesis.support.map((text) => (
+        <li className="pro" key={text}><Check size={15} aria-label="Svědčí pro" />{names.sentence(text)}</li>
+      ))}
+      {hypothesis.against.map((text) => (
+        <li className="con" key={text}><TriangleAlert size={15} aria-label="Svědčí proti" />{names.sentence(text)}</li>
+      ))}
+    </ul>
+  )
+}
+
+const hypothesisTitle = (h: Hypothesis, names: Names) => `${causeLabel(h.cause)}${h.entity ? `: ${names.name(h.entity)}` : ''}`
+
+/** Hlavní závěr, případné souběžné příčiny a zbytek prověřených hypotéz. */
+function split(finding: Findings) {
+  const top = finding.hypotheses[0]
+  const nothing = !top || top.cause === 'none'
+  // druhá příčina se stejně silnou shodou (kombinace událostí) patří do verdiktu, ne mezi slabší
+  const also = nothing ? [] : finding.hypotheses.slice(1).filter((h) => h.cause !== 'none' && h.score >= 0.8 && h.cause !== top.cause)
+  return { top, nothing, also, others: finding.hypotheses.slice(1).filter((h) => !also.includes(h)) }
+}
+
+export function OtherHypotheses({ finding, names }: { finding: Findings; names: Names }) {
+  const { others } = split(finding)
+  if (!others.length) return null
+  return (
+    <Panel title="Další prověřené možnosti" subtitle="Co analýza také zkoumala a proč jim věří méně. Rozbalením zobrazíte důkazy pro a proti.">
+      <Accordion variant="default" chevronPosition="left">
+        {others.map((h) => (
+          <Accordion.Item key={`${h.cause}-${h.entity}`} value={`${h.cause}-${h.entity}`}>
+            <Accordion.Control>
+              <div className="row between"><span className="body-text">{hypothesisTitle(h, names)}</span><Score value={h.score} strong={false} /></div>
+            </Accordion.Control>
+            <Accordion.Panel><Evidence hypothesis={h} names={names} /></Accordion.Panel>
+          </Accordion.Item>
+        ))}
+      </Accordion>
+    </Panel>
+  )
+}
+
+export default function Verdict({ finding, names }: { finding: Findings; names: Names }) {
+  const { top, nothing, also } = split(finding)
+  const symptom = finding.symptom
+  const local = finding.localized.find((m) => m.group === top?.entity)
+  const since = nothing ? symptom?.date : detectedDate(finding, top)
+  // jedno místo může mít zlom ve víc metrikách – ukážeme jen ten nejsilnější
+  const unique = finding.localized.filter((m, i) => finding.localized.findIndex((x) => x.group === m.group) === i)
+  const places = unique.slice(0, 6)
+  const title = (h: Hypothesis) => hypothesisTitle(h, names)
+
+  return (
+      <section className="panel verdict" aria-labelledby="verdict-title">
+        <div>
+          <p className="verdict-lead">Závěr z dat. Skrytou pravdu analýza nevidí.</p>
+          <h2 id="verdict-title">
+            {nothing ? 'V datech není trvalý zlom, který by ukazoval na konkrétní příčinu' : title(top)}
+          </h2>
+          {!nothing && top.entity && <div className="row" style={{ marginTop: 8 }}><Tag tone="accent">{top.entity}</Tag><Score value={top.score} strong /></div>}
+        </div>
+        <dl className="facts" style={{ margin: 0 }}>
+          <div className="fact">
+            <dt>{nothing ? 'Zlom v celkových tržbách' : 'První stopa v datech'}</dt>
+            <dd>{since ? longDate(since) : 'nenalezen'}</dd>
+          </div>
+          <div className="fact">
+            <dt>Celkové tržby</dt>
+            <dd>{symptom ? signedPct(symptom.magnitude_pct) : 'bez trvalého zlomu'}
+              {symptom && <small>zlom {longDate(symptom.date)}</small>}</dd>
+          </div>
+          {local && (
+            <div className="fact">
+              <dt>Zasažené místo ({local.group})</dt>
+              <dd>{signedPct(local.magnitude_pct)}<small>{names.name(local.group)}, od {longDate(local.date)}</small></dd>
+            </div>
+          )}
+        </dl>
+        {places.length > 0 && (
+          <div className="row">
+            <span className="hint">Kde se data zlomila:</span>
+            {places.map((m) => <Tag key={`${m.metric}-${m.group}`}>{names.name(m.group)} {signedPct(m.magnitude_pct)}</Tag>)}
+            {unique.length > places.length && <span className="hint">a dalších {unique.length - places.length}</span>}
+          </div>
+        )}
+        {top && <Evidence hypothesis={top} names={names} />}
+        {also.map((h) => (
+          <div className="stack" key={`${h.cause}-${h.entity}`} style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: 14 }}>
+            <div className="row between"><h2 style={{ fontSize: '1.05rem' }}>Zároveň: {title(h)}</h2><Score value={h.score} strong /></div>
+            <Evidence hypothesis={h} names={names} />
+          </div>
+        ))}
+      </section>
+  )
+}
