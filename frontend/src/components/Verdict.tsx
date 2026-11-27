@@ -1,6 +1,7 @@
 // Verdikt: závěr analýzy z dat nahoře na Vyšetřování (co se stalo, kdy, kde a proč).
 import { Accordion } from '@mantine/core'
 import { Check, TriangleAlert } from 'lucide-react'
+import { useState } from 'react'
 import type { Findings, Hypothesis } from '../api/types.ts'
 import { causeLabel, longDate, signedPct } from '../format.ts'
 import type { useNames } from '../names.ts'
@@ -8,9 +9,17 @@ import { Panel, Tag } from './ui.tsx'
 
 type Names = ReturnType<typeof useNames>
 
+// hlavní stopa každého typu příčiny (vyprodané zboží u dodavatele může být jen přelitá poptávka od jiného)
+const PRIMARY_TRACE: Record<string, string> = { supplier_delay: 'delivery_delay', competitor_price_war: 'competitor_price_index' }
+// hlavní lokální příznak (cenová válka odvádí zákazníky ke konkurenci); jinak by vyhrál první zlom místa z jiné příčiny
+const PRIMARY_LOCAL: Record<string, string> = { competitor_price_war: 'visitors' }
+const METRIC_LABEL: Record<string, string> = { revenue: 'tržby', visitors: 'návštěvnost', conversion: 'konverze', avg_basket: 'průměrný košík' }
+
 /** Kdy se v datech objevila první stopa dané příčiny. */
 export function detectedDate(finding: Findings, hypothesis?: Hypothesis) {
-  return finding.mechanisms.find((m) => m.group === hypothesis?.entity)?.date
+  const primary = hypothesis && PRIMARY_TRACE[hypothesis.cause]
+  return finding.mechanisms.find((m) => m.group === hypothesis?.entity && m.metric === primary)?.date
+    ?? finding.mechanisms.find((m) => m.group === hypothesis?.entity)?.date
     ?? finding.localized.find((m) => m.group === hypothesis?.entity)?.date
     ?? finding.symptom?.date ?? finding.localized[0]?.date
 }
@@ -70,9 +79,14 @@ export function OtherHypotheses({ finding, names }: { finding: Findings; names: 
 }
 
 export default function Verdict({ finding, names }: { finding: Findings; names: Names }) {
-  const { top, nothing, also } = split(finding)
+  const { top: strongest, nothing, also } = split(finding)
+  // všechny silné příčiny jdou přepínat; vybraná vyplní celý verdikt
+  const causes = nothing ? [] : [strongest, ...also]
+  const [picked, setPicked] = useState(0)
+  const top = causes[Math.min(picked, causes.length - 1)] ?? strongest
   const symptom = finding.symptom
-  const local = finding.localized.find((m) => m.group === top?.entity)
+  const local = finding.localized.find((m) => m.group === top?.entity && m.metric === PRIMARY_LOCAL[top.cause])
+    ?? finding.localized.find((m) => m.group === top?.entity)
   const since = nothing ? symptom?.date : detectedDate(finding, top)
   // jedno místo může mít zlom ve víc metrikách – ukážeme jen ten nejsilnější
   const unique = finding.localized.filter((m, i) => finding.localized.findIndex((x) => x.group === m.group) === i)
@@ -83,6 +97,16 @@ export default function Verdict({ finding, names }: { finding: Findings; names: 
       <section className="panel verdict" aria-labelledby="verdict-title">
         <div>
           <p className="verdict-lead">Závěr z dat. Skrytou pravdu analýza nevidí.</p>
+          {causes.length > 1 && (
+            <div className="row" role="group" aria-label="Nalezené příčiny" style={{ margin: '6px 0 12px' }}>
+              <span className="hint">Nalezené příčiny ({causes.length}):</span>
+              {causes.map((h, i) => (
+                <button type="button" className="pill" key={`${h.cause}-${h.entity}`} aria-pressed={h === top} onClick={() => setPicked(i)}>
+                  {causeLabel(h.cause)}: {h.entity ? names.name(h.entity) : ''}
+                </button>
+              ))}
+            </div>
+          )}
           <h2 id="verdict-title">
             {nothing ? 'V datech není trvalý zlom, který by ukazoval na konkrétní příčinu' : title(top)}
           </h2>
@@ -101,7 +125,7 @@ export default function Verdict({ finding, names }: { finding: Findings; names: 
           {local && (
             <div className="fact">
               <dt>Zasažené místo ({local.group})</dt>
-              <dd>{signedPct(local.magnitude_pct)}<small>{names.name(local.group)}, od {longDate(local.date)}</small></dd>
+              <dd>{signedPct(local.magnitude_pct)}<small>{METRIC_LABEL[local.metric] ?? local.metric} · {names.name(local.group)}, od {longDate(local.date)}</small></dd>
             </div>
           )}
         </dl>
@@ -113,11 +137,6 @@ export default function Verdict({ finding, names }: { finding: Findings; names: 
           </div>
         )}
         {top && <Evidence hypothesis={top} names={names} />}
-        {also.map((h) => (
-          <div className="stack" key={`${h.cause}-${h.entity}`} style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: 14 }}>
-            <div className="row between"><h2 style={{ fontSize: '1.05rem' }}>Zároveň: {title(h)}</h2><Score value={h.score} strong /></div>            <Evidence hypothesis={h} names={names} />
-          </div>
-        ))}
       </section>
   )
 }
