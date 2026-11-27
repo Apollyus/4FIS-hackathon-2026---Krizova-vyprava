@@ -1,9 +1,9 @@
 // Kostra aplikace. Vlastník: David. Zadání: docs/tasks/03_david_ui.md
-import { ActionIcon, AppShell, Badge, Burger, Group, Select, useComputedColorScheme, useMantineColorScheme } from '@mantine/core'
+import { ActionIcon, AppShell, Badge, Burger, Group, Loader, Select, useComputedColorScheme, useMantineColorScheme } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
 import { useQuery } from '@tanstack/react-query'
 import { Bot, Database, FlaskConical, House, Moon, PenLine, Search, SearchCheck, Settings, Sun } from 'lucide-react'
-import { useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 
 import AgentPage from './pages/AgentPage.tsx'
@@ -19,6 +19,7 @@ import { Empty, ErrorNote } from './components/ui.tsx'
 import { DemoBanner, NoCaseYet, useDemo } from './components/Demo.tsx'
 import { runTime, scenarioLabel } from './names.ts'
 import { api, setMockRun, USE_MOCK } from './api/client.ts'
+import { useGenerating, useLastGenerationFailed } from './generation.ts'
 
 const NAV = [
   { to: '/', label: 'Úvod', icon: House },
@@ -47,6 +48,20 @@ function ThemeToggle() {
   )
 }
 
+/** Generování běží na pozadí: kolečko u „Scénář“, po doběhnutí mimo stránku tečka, dokud se tam uživatel nevrátí. */
+function useGenerationBadge(onScenario: boolean): 'running' | 'done' | 'failed' | null {
+  const generating = useGenerating()
+  const failed = useLastGenerationFailed()
+  const was = useRef(generating)
+  const [done, setDone] = useState(false)
+  useEffect(() => {
+    if (was.current && !generating && !onScenario) setDone(true)
+    was.current = generating
+  }, [generating, onScenario])
+  if (onScenario && done) setDone(false) // návrat na Scénář tečku zhasne (úprava stavu během renderu)
+  return generating ? 'running' : done ? (failed ? 'failed' : 'done') : null
+}
+
 function Shell() {
   const location = useLocation()
   const { runId, setRunId } = useRunState()
@@ -57,6 +72,7 @@ function Shell() {
   const isDemo = (id: string) => !!demo.data && id === demo.data.run_id
   const options = [...new Map((runs.data ?? []).map((run) => [run.run_id, run])).values()].map((run) => ({ value: run.run_id, label: isDemo(run.run_id) ? `Ukázka: ${scenarioLabel(run.scenario_id)}` : `${scenarioLabel(run.scenario_id)}, ${runTime(run)}` }))
   const selectRun = (id: string | null) => { if (id) { setRunId(id); if (USE_MOCK) setMockRun(id) } }
+  const generation = useGenerationBadge(location.pathname.startsWith('/scenario'))
   const needsRun = ['/data', '/investigation', '/lab'].some((path) => location.pathname.startsWith(path))
   return (
     <AppShell header={{ height: 56 }} navbar={{ width: 232, breakpoint: 'sm', collapsed: { mobile: !menuOpen } }} padding="md">
@@ -91,6 +107,9 @@ function Shell() {
             <NavLink key={to} to={{ pathname: to, search: location.search }} end={to === '/'} className="nav-item" onClick={menu.close}>
               <Icon size={16} aria-hidden />
               <span>{label}</span>
+              {to === '/scenario' && generation === 'running' && <Loader size={12} ml="auto" aria-label="Vytvářím data na pozadí" />}
+              {to === '/scenario' && generation === 'done' && <span className="nav-dot" role="status" aria-label="Data jsou hotová" title="Data jsou hotová" />}
+              {to === '/scenario' && generation === 'failed' && <span className="nav-dot failed" role="status" aria-label="Data se nepodařilo vytvořit" title="Data se nepodařilo vytvořit" />}
             </NavLink>
           ))}
         </nav>
