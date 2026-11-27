@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 
 import numpy as np
@@ -92,3 +93,76 @@ def test_hidden_params_shapes_and_ranges(baseline):
 def test_summary_for_llm(baseline):
     text = summary_for_llm(baseline)
     assert "SUP03" in text and "REG2" in text
+
+
+# ---------------------------------------------------------------- store.py
+from story2data.data.store import export_csv, open_dataset, write_dataset  # noqa: E402
+from story2data.types import Dataset  # noqa: E402
+
+
+@pytest.fixture()
+def mini_dataset(baseline, scenario) -> Dataset:
+    """Kmenová data z baseline + pár ručních řádků událostí (NULL customer_id, data jako date)."""
+    st = baseline.stores["store_id"].iloc[0]
+    d0 = scenario.period.start
+    tables = {t: getattr(baseline, t) for t in ("regions", "categories", "stores", "suppliers", "products", "customers")}
+    tables["store_visits_daily"] = pd.DataFrame({"date": [d0, scenario.period.day_to_date(1)],
+                                                 "store_id": [st, st], "visitors": np.array([500, 610])})
+    tables["transactions"] = pd.DataFrame({"transaction_id": ["T0000001", "T0000002"], "date": [d0, d0],
+                                           "store_id": [st, st], "customer_id": ["C00001", None],
+                                           "total_amount": [59.8, 18.9], "n_items": [2, 1]})
+    return Dataset(tables=tables)
+
+
+def test_write_and_read_roundtrip(tmp_path, mini_dataset, scenario):
+    path = write_dataset(tmp_path, mini_dataset)
+    assert path == tmp_path / "dataset.sqlite" and path.exists()
+    assert not (tmp_path / "dataset.sqlite.tmp").exists()
+    conn = open_dataset(tmp_path)
+    names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert set(schema.TABLES) <= names                                   # i prázdné SHOULD tabulky
+    for t, df in mini_dataset.tables.items():
+        cols = [r[1] for r in conn.execute(f"PRAGMA table_info({t})")]
+        assert cols == list(schema.TABLES[t]["columns"]), t
+        assert conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] == len(df), t
+    dates = [r[0] for r in conn.execute("SELECT date FROM store_visits_daily ORDER BY date")]
+    assert dates == [scenario.period.day_to_date(d).isoformat() for d in (0, 1)]
+    assert conn.execute("SELECT COUNT(*) FROM transactions WHERE customer_id IS NULL").fetchone()[0] == 1
+    assert conn.execute("SELECT typeof(visitors) FROM store_visits_daily").fetchone()[0] == "integer"
+    idx = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+    assert {"idx_inventory_daily_product_id", "idx_transactions_date", "idx_transactions_store_id"} <= idx
+    conn.close()
+
+
+def test_open_dataset_is_read_only(tmp_path, mini_dataset):
+    write_dataset(tmp_path, mini_dataset)
+    conn = open_dataset(tmp_path)
+    with pytest.raises(sqlite3.OperationalError):
+        conn.execute("DELETE FROM regions")
+    conn.close()
+    with pytest.raises(FileNotFoundError):
+        open_dataset(tmp_path / "neexistuje")
+
+
+def test_write_rejects_wrong_columns(tmp_path, mini_dataset):
+    bad = dict(mini_dataset.tables)
+    bad["regions"] = bad["regions"].rename(columns={"name": "region_name"})
+    with pytest.raises(ValueError):
+        write_dataset(tmp_path, Dataset(tables=bad))
+    assert not (tmp_path / "dataset.sqlite").exists() and not (tmp_path / "dataset.sqlite.tmp").exists()
+
+
+def test_write_overwrites_existing(tmp_path, mini_dataset):
+    write_dataset(tmp_path, mini_dataset)
+    write_dataset(tmp_path, mini_dataset)   # druhý zápis nesmí spadnout na „table already exists“
+    conn = open_dataset(tmp_path)
+    assert conn.execute("SELECT COUNT(*) FROM transactions").fetchone()[0] == 2
+    conn.close()
+
+
+def test_export_csv(tmp_path, mini_dataset):
+    write_dataset(tmp_path, mini_dataset)
+    out = export_csv(tmp_path)
+    assert {p.stem for p in out.glob("*.csv")} == set(schema.TABLES)
+    tx = pd.read_csv(out / "transactions.csv")
+    assert list(tx.columns) == list(schema.TABLES["transactions"]["columns"]) and len(tx) == 2
