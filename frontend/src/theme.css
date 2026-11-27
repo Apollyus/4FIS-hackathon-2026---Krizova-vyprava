@@ -142,6 +142,16 @@ body {
 .nav-item svg {
   flex: none;
 }
+.nav-dot {
+  margin-left: auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent-ink);
+}
+.nav-dot.failed {
+  background: var(--mantine-color-red-6);
+}
 /* ---------- karty a záhlaví ---------- */
 .panel {
   background: var(--bg-card);

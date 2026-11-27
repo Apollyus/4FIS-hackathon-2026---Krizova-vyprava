@@ -1,6 +1,6 @@
 // Deterministické demo odpovědi odpovídající REST typům. Vlastník: David.
 import type {
-  AgentRun, BaselineSummary, DataGraph, BlindRun, ChartResult, RoleInfo, SweepResult, CompareResult, CounterfactualRow, DecompRow, Findings,
+  AgentRun, BaselineSummary, BlindRun, ChartResult, DataGraph, DemoInfo, RoleInfo, SweepResult, CompareResult, CounterfactualRow, DecompRow, Findings,
   GroundTruth, Row, RunMeta, RunResult, Scenario, SchemaTable, TableInfo,
 } from '../api/types.ts'
 
@@ -134,3 +134,5 @@ export const graph = () => {
   }
   return delay<DataGraph>({ nodes, links })
 }
+
+export const demo = () => delay<DemoInfo>({ run_id: SUPPLIER_ID, ready: true })

@@ -67,14 +67,14 @@ export function ErrorNote({ title, error, onRetry }: { title: string; error: unk
 }
 
 /** Načítání se spinnerem; u delších výpočtů ukazuje uplynulý čas, aby bylo vidět, že aplikace žije. */
-export function Loading({ title, text, timer = false }: { title: string; text?: string; timer?: boolean }) {
-  const [seconds, setSeconds] = useState(0)
+export function Loading({ title, text, timer = false, since }: { title: string; text?: string; timer?: boolean; since?: number }) {
+  const [seconds, setSeconds] = useState(() => (since ? Math.max(0, Math.floor((Date.now() - since) / 1000)) : 0))
   useEffect(() => {
     if (!timer) return
-    const started = Date.now()
+    const started = since || Date.now() // `since`: čas spuštění, aby se po návratu na stránku nepočítalo od nuly
     const id = setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 500)
     return () => clearInterval(id)
-  }, [timer])
+  }, [timer, since])
   return (
     <div className="panel state loading" role="status">
       <div className="spinner" aria-hidden />

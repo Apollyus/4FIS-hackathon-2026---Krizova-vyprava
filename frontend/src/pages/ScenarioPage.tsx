@@ -5,10 +5,11 @@ import { ArrowRight, CalendarRange, MessageSquareText, PenLine, Plus, Settings2,
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client.ts'
-import type { Scenario, ScenarioEvent } from '../api/types.ts'
+import type { RunResult, Scenario, ScenarioEvent, StoryResult } from '../api/types.ts'
 import EventEditor, { Timeline } from '../components/EventEditor.tsx'
 import { ErrorNote, Loading, Note, PageHeader, Panel, Tag } from '../components/ui.tsx'
 import { EVENT_KINDS, isValidDate } from '../events.ts'
+import { CREATE_KEY, STORY_KEY, useLastMutation } from '../generation.ts'
 import { useRunState } from '../RunState.tsx'
 
 const QUICK_EXAMPLES = [
@@ -25,8 +26,17 @@ const STATUS = {
   unsupported: { tone: 'red', label: 'Tomuto zadání nerozumím' },
 } as const
 
-// rozepsaná práce přežije přechod na jinou stránku a zpět
-const draft: { mode: string; quick: string; story: string; scenario: Scenario | null } = { mode: 'quick', quick: QUICK_EXAMPLES[0].text, story: '', scenario: null }
+// rozepsaná práce přežije přechod na jinou stránku a zpět i přenačtení (F5, HMR) – drží ji sessionStorage
+type Draft = { mode: string; quick: string; story: string; scenario: Scenario | null }
+const DRAFT_KEY = 'story2data.scenario-draft'
+const draft: Draft = { mode: 'quick', quick: '', story: '', scenario: null, ...loadDraft() }   // začíná prázdné, příklady jsou na kliknutí
+function loadDraft(): Partial<Draft> {
+  try { return JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? '{}') as Partial<Draft> } catch { return {} }
+}
+function saveDraft(next: Partial<Draft>) {
+  Object.assign(draft, next)
+  try { sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft)) } catch { /* plné úložiště: zůstane aspoň v paměti */ }
+}
 
 function Interpretation({ scenario }: { scenario: Scenario }) {
   const { status, notes, unsupported_parts: unsupported } = scenario.interpretation
@@ -51,7 +61,7 @@ export default function ScenarioPage() {
   const [interpreted, setInterpreted] = useState(false)
   const [revision, setRevision] = useState(0) // po výměně scénáře se editory událostí založí znovu
   const [openEvent, setOpenEvent] = useState<string | null>(null)
-  useEffect(() => { Object.assign(draft, { mode, quick: quickText, story, scenario }) }, [mode, quickText, story, scenario])
+  useEffect(() => { saveDraft({ mode, quick: quickText, story, scenario }) }, [mode, quickText, story, scenario])
 
   const replaceScenario = (next: Scenario) => { setScenario(next); setOpenEvent(null); setRevision((r) => r + 1) }
   useEffect(() => {
@@ -66,16 +76,27 @@ export default function ScenarioPage() {
   const refreshRuns = () => queryClient.invalidateQueries({ queryKey: ['runs'] })
 
   const interpret = useMutation({ mutationFn: () => api.interpret(story, scenario ?? undefined), onSuccess: (next) => { replaceScenario(next); setInterpreted(true) } })
+  // Generování přežije odchod ze stránky: výsledek se zapíše do draftu a seznamu běhů vždy (callback mutace),
+  // ale přesměrování jen když uživatel na stránce pořád je (callback z mutate() se po odmontování nevolá).
   const quick = useMutation({
-    mutationFn: () => api.story(quickText),
-    onSuccess: async (result) => {
+    mutationKey: STORY_KEY, gcTime: Infinity,
+    mutationFn: (text: string) => api.story(text),
+    onSuccess: (result) => { saveDraft({ scenario: result.scenario }); void refreshRuns() },
+  })
+  const create = useMutation({ mutationKey: CREATE_KEY, gcTime: Infinity, mutationFn: (s: Scenario) => api.createRun(s), onSuccess: () => void refreshRuns() })
+  const quickState = useLastMutation<StoryResult, string>(STORY_KEY)
+  const createState = useLastMutation<RunResult, Scenario>(CREATE_KEY)
+  const quickPending = quickState?.status === 'pending'
+  const createPending = createState?.status === 'pending'
+  const quickResult = quickState?.status === 'success' ? quickState.data : undefined
+  const runQuick = (text: string) => quick.mutate(text, {
+    onSuccess: (result) => {
       replaceScenario(result.scenario)
-      await refreshRuns()
       // když aplikace pochopila všechno, jde se rovnou vyšetřovat; jinak nejdřív ukážeme, co pochopila
       if (result.scenario.interpretation.status === 'supported') openRun(result.run.run_id, 'investigation')
     },
   })
-  const create = useMutation({ mutationFn: () => api.createRun(scenario!), onSuccess: async (run) => { await refreshRuns(); openRun(run.run_id, 'data') } })
+  const runCreate = (s: Scenario) => create.mutate(s, { onSuccess: (run) => openRun(run.run_id, 'data') })
 
   const update = (change: (current: Scenario) => Scenario) => setScenario((current) => (current ? change(current) : current))
   const addEvent = () => {
@@ -96,28 +117,28 @@ export default function ScenarioPage() {
 
       {mode === 'quick' && <>
         <Panel icon={Sparkles} title="Co se ve firmě stalo?" subtitle="Napište velikost sítě, období a události. Co neuvedete, doplníme.">
-          <Textarea aria-label="Popis firmy a událostí" autosize minRows={4} value={quickText} onChange={(e) => setQuickText(e.currentTarget.value)} disabled={quick.isPending} />
+          <Textarea aria-label="Popis firmy a událostí" autosize minRows={4} placeholder="Popište firmu (kolik prodejen, regionů, za jaké období) a co se v ní stane. Nebo klikněte na jeden z příkladů níže." value={quickText} onChange={(e) => setQuickText(e.currentTarget.value)} disabled={quickPending} />
           <div className="row">
             <span className="hint">Vyzkoušejte:</span>
             {QUICK_EXAMPLES.map((example) => (
-              <button type="button" className="pill" key={example.label} aria-pressed={quickText === example.text} disabled={quick.isPending} onClick={() => setQuickText(example.text)}>{example.label}</button>
+              <button type="button" className="pill" key={example.label} aria-pressed={quickText === example.text} disabled={quickPending} onClick={() => setQuickText(example.text)}>{example.label}</button>
             ))}
           </div>
           <div className="row between">
             <span className="hint">Trvá 10 až 40 sekund podle velikosti firmy. Stejný text se podruhé načte hned.</span>
-            <Button loading={quick.isPending} disabled={!quickText.trim()} onClick={() => quick.mutate()} rightSection={<ArrowRight size={15} />}>Vytvořit data</Button>
+            <Button loading={quickPending} disabled={!quickText.trim()} onClick={() => runQuick(quickText)} rightSection={<ArrowRight size={15} />}>Vytvořit data</Button>
           </div>
         </Panel>
-        {quick.isPending && <Loading timer title="Simuluji firmu a vytvářím dataset" text="Počítá se i svět bez událostí a 13 kontrol konzistence." />}
-        {quick.isError && <ErrorNote title="Data se nepodařilo vytvořit" error={quick.error} onRetry={() => quick.mutate()} />}
-        {quick.data && !quick.isPending && (
+        {quickPending && <Loading timer since={quickState?.submittedAt} title="Simuluji firmu a vytvářím dataset" text="Počítá se i svět bez událostí a 13 kontrol konzistence. Můžete mezitím přejít jinam, generování poběží dál." />}
+        {quickState?.status === 'error' && <ErrorNote title="Data se nepodařilo vytvořit" error={quickState.error} onRetry={() => runQuick(quickState.variables ?? quickText)} />}
+        {quickResult && !quickPending && (
           <Panel title="Data jsou vytvořená" subtitle="Takhle jsme zadání pochopili:">
-            <Interpretation scenario={quick.data.scenario} />
-            {quick.data.scenario.events.length > 0 ? <Timeline scenario={quick.data.scenario} /> : <p className="body-text">Žádná událost, vznikl klidný svět bez zásahů.</p>}
+            <Interpretation scenario={quickResult.scenario} />
+            {quickResult.scenario.events.length > 0 ? <Timeline scenario={quickResult.scenario} /> : <p className="body-text">Žádná událost, vznikl klidný svět bez zásahů.</p>}
             <div className="row end">
               <Button variant="default" onClick={() => setMode('manual')}>Upravit parametry</Button>
-              <Button variant="default" onClick={() => openRun(quick.data.run.run_id, 'data')}>Prohlédnout data</Button>
-              <Button onClick={() => openRun(quick.data.run.run_id, 'investigation')} rightSection={<ArrowRight size={15} />}>Začít vyšetřovat</Button>
+              <Button variant="default" onClick={() => openRun(quickResult.run.run_id, 'data')}>Prohlédnout data</Button>
+              <Button onClick={() => openRun(quickResult.run.run_id, 'investigation')} rightSection={<ArrowRight size={15} />}>Začít vyšetřovat</Button>
             </div>
           </Panel>
         )}
@@ -172,13 +193,13 @@ export default function ScenarioPage() {
               )}
             </Panel>
 
-            {create.isPending && <Loading timer title="Simuluji firmu a vytvářím dataset" text="Obvykle to trvá kolem 20 sekund." />}
-            {create.isError && <ErrorNote title="Data se nepodařilo vytvořit" error={create.error} onRetry={() => create.mutate()} />}
+            {createPending && <Loading timer since={createState?.submittedAt} title="Simuluji firmu a vytvářím dataset" text="Obvykle to trvá kolem 20 sekund. Můžete mezitím přejít jinam, generování poběží dál." />}
+            {createState?.status === 'error' && <ErrorNote title="Data se nepodařilo vytvořit" error={createState.error} onRetry={() => runCreate(createState.variables ?? scenario)} />}
             <div className="panel action-bar">
               <div className="row">
                 <Tag>{scenario.company.n_stores} prodejen</Tag><Tag>{scenario.period.days} dní</Tag><Tag>událostí: {scenario.events.length}</Tag>
               </div>
-              <Button loading={create.isPending} onClick={() => create.mutate()} rightSection={<ArrowRight size={15} />}>Vytvořit data</Button>
+              <Button loading={createPending} onClick={() => runCreate(scenario)} rightSection={<ArrowRight size={15} />}>Vytvořit data</Button>
             </div>
           </>
       )}
