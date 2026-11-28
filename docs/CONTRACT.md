@@ -35,6 +35,7 @@ REST API (David, story2data/api/main.py) volá jen funkce z §7  ──▶  Reac
 | `marketing_campaign` | `traffic_uplift_pct`, volitelně `region_id` | `traffic_mult` | MUST (jednoduchá, typicky decoy) |
 
 - `Scenario.counterfactual()` = stejný scénář bez `cause` eventů. `Scenario.run_id()` = `<scenario_id>-s<seed>-<hash8>` (deterministické → cache).
+- **Verze generátoru `config.DATA_VERSION`**: kdo změní, co ze stejného scénáře vznikne (baseline, engine, rozpad na účtenky, šablony…), zvýší ji o 1. Od verze 2 je v hashi, takže stejný scénář dostane nové `run_id` a starší běh zůstane uložený beze změny. `meta.json` nese `data_version`; `/api/runs` a `/api/runs/{id}` vrací i `outdated` a UI starší běh označí („zastaralý“, s nabídkou vytvořit ho znovu).
 - `interpretation.status` = `supported | partial | unsupported`. UI ho musí ukázat.
 
 ## 3. ID entit (generuje baseline, deterministicky ze seed + company)

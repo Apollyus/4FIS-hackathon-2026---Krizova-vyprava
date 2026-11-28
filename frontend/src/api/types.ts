@@ -97,6 +97,12 @@ export interface RunMeta {
   scale: string
   timings: Record<string, number>
   row_counts: Record<string, number>
+  n_checks?: number
+  n_checks_passed?: number
+  // verze generátoru dat: outdated = běh vznikl starší verzí (data zůstala, nový generátor by dal jiná)
+  data_version?: number
+  current_data_version?: number
+  outdated?: boolean
 }
 
 export interface SchemaTable {

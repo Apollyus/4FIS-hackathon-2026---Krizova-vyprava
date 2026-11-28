@@ -151,6 +151,11 @@ class Scenario(BaseModel):
         for key in ("regions", "categories", "suppliers"):
             if payload["company"].get(key) is None:
                 payload["company"].pop(key, None)
+        # verze generátoru: jiná verze = jiná data = jiné run_id; starší běh se nepřepíše.
+        # Verze 1 se nehashuje, aby běhy vzniklé před zavedením verze měly dál stejné ID.
+        from story2data.config import DATA_VERSION
+        if DATA_VERSION != 1:
+            payload["data_version"] = DATA_VERSION
         raw = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()
         return hashlib.sha256(raw).hexdigest()[:8]
 

@@ -278,7 +278,8 @@ def blind_runs() -> list[dict]:
             continue
         meta["run_id"] = f"blind/{meta_path.parent.name}"
         meta["has_answer"] = (meta_path.parent / "agent_answer.json").exists()
-        out.append(meta)
+        from story2data.pipeline import with_version
+        out.append(with_version(meta))                    # i slepé běhy můžou být ze starší verze generátoru
     return sorted(out, key=lambda m: m.get("scenario_id", ""))
 
 
@@ -295,7 +296,9 @@ def list_runs() -> list[dict]:
 @app.get("/api/runs/{run_id}")
 def get_run(run_id: str) -> dict:
     directory = run_dir(run_id)
-    meta = read_json(directory / "meta.json", "Metadata běhu")
+    from story2data.pipeline import with_version
+
+    meta = with_version(read_json(directory / "meta.json", "Metadata běhu"))   # + data_version, outdated
     scenario = read_json(directory / "scenario.json", "Scénář běhu")
     checks = read_json(directory / "checks.json", "Kontroly běhu")
     return {"meta": meta, "scenario": scenario, "checks": checks}

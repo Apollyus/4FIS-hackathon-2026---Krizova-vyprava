@@ -122,6 +122,7 @@ def _generate(scenario: Scenario, run_id: str, run_dir: Path) -> RunResult:
             "row_counts": {name: int(len(df)) for name, df in dataset.tables.items()},
             "n_checks": len(checks),
             "n_checks_passed": sum(c.passed for c in checks),
+            "data_version": config.DATA_VERSION,
         }
         _write_json(tmp_dir / "meta.json", meta)  # poslední: jeho existence = běh je hotový
     except BaseException:
@@ -133,14 +134,22 @@ def _generate(scenario: Scenario, run_id: str, run_dir: Path) -> RunResult:
     return _load_cached(run_dir)
 
 
+def with_version(meta: dict) -> dict:
+    """Doplní k meta.json verzi generátoru (běhy před zavedením verze = 1) a příznak `outdated`:
+    běh vznikl starší verzí, data zůstávají, jak byla, ale současný generátor by vytvořil jiná."""
+    version = int(meta.get("data_version", 1))
+    return {**meta, "data_version": version, "current_data_version": config.DATA_VERSION,
+            "outdated": version < config.DATA_VERSION}
+
+
 def list_runs() -> list[dict]:
-    """Pro UI: [{run_id, scenario_id, created, n_checks_passed, ...}] z runs/*/meta.json (nejnovější první)."""
+    """Pro UI: [{run_id, scenario_id, created, n_checks_passed, data_version, outdated, ...}] z runs/*/meta.json (nejnovější první)."""
     metas = []
     for meta_path in config.RUNS_DIR.glob("*/meta.json"):
         if meta_path.parent.name.startswith("."):
             continue
         try:
-            metas.append(json.loads(meta_path.read_text(encoding="utf-8")))
+            metas.append(with_version(json.loads(meta_path.read_text(encoding="utf-8"))))
         except (OSError, json.JSONDecodeError):
             continue  # rozbitý/rozepsaný běh UI neshodí
     return sorted(metas, key=lambda m: m.get("created", ""), reverse=True)
