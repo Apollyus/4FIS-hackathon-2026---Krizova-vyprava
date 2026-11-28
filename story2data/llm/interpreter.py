@@ -209,13 +209,29 @@ def fallback_example(text: str, base: Scenario | None = None, reason: str = "") 
     else:
         name = "no_event"
     sc = Scenario.load(str(EXAMPLES_DIR / f"{name}.json"))
+    notes = [f"LLM není k dispozici ({reason}). Použit nejbližší vzorový scénář „{name}“." if reason
+             else f"Použit nejbližší vzorový scénář „{name}“."]
     if base is not None:
-        # firma a období z UI; události vzoru musí do období zapadnout
-        sc = sc.model_copy(update={"seed": base.seed, "period": base.period, "company": base.company,
-                                   "scale": base.scale, "difficulty": base.difficulty})
-        sc.events = [e for e in sc.events if e.start_day < base.period.days]
-    note = f"LLM není k dispozici ({reason}). Použit nejbližší vzorový scénář „{name}“." if reason \
-        else f"Použit nejbližší vzorový scénář „{name}“."
+        # firma a období z UI; události vzoru musí do období zapadnout a odkazovat na existující ID
+        sc = sc.model_copy(update={"scenario_id": base.scenario_id, "seed": base.seed, "period": base.period,
+                                   "company": base.company, "scale": base.scale, "difficulty": base.difficulty})
+        dropped = [e for e in sc.events if e.start_day >= base.period.days]
+        if dropped:
+            notes.append(f"Vynechány události vzoru, které začínají po konci období: {len(dropped)}.")
+        from story2data.data.baseline import build_baseline
+        b = build_baseline(sc)
+        suppliers, regions = list(b.suppliers["supplier_id"]), list(b.regions["region_id"])
+        events = []
+        for e in (e for e in sc.events if e.start_day < base.period.days):
+            p = dict(e.params)
+            if "supplier_id" in p and p["supplier_id"] not in suppliers:
+                notes.append(f"Dodavatel {p['supplier_id']} ze vzoru ve firmě není, použit {suppliers[0]}.")
+                p["supplier_id"] = suppliers[0]
+            if p.get("region_id") is not None and p["region_id"] not in regions:
+                notes.append(f"Region {p['region_id']} ze vzoru ve firmě není, použit {regions[-1]}.")
+                p["region_id"] = regions[-1]
+            events.append(e.model_copy(update={"params": p}))
+        sc.events = events
     sc.interpretation = sc.interpretation.model_copy(update={
-        "status": "partial", "source_text": text, "notes": [note], "unsupported_parts": []})
+        "status": "partial", "source_text": text, "notes": notes, "unsupported_parts": []})
     return Scenario.model_validate(sc.model_dump(mode="json"))

@@ -177,7 +177,10 @@ def _cities_heuristic(t: str) -> list[dict] | None:
             stem = "praz" if tok == "praha" else tok[:max(3, len(tok) - 2)] if len(tok) > 5 else tok[:3]
             m = re.search(r"\b" + re.escape(tok) + r"\b", t) or re.search(r"\b(?:v|ve|z|ze|do|u|na)\s+" + re.escape(stem), t)
             if m:
-                found.append((m.start(), ri, city))
+                # „2 prodejny v brne“, „2 v brne“ (po _prep jsou slovní čísla číslicemi): počet prodejen ve městě
+                n = re.search(r"\b(\d{1,2})\s+(?:prodej\w*\s+|poboc\w*\s+|obchod\w*\s+)?(?:v|ve|na)\s+" + re.escape(stem), t)
+                count = min(int(n.group(1)), 60) if n else 1
+                found += [(m.start(), ri, city)] * max(count, 1)
     if not found:
         return None
     regions: dict[int, dict] = {}
@@ -271,6 +274,16 @@ def _apply_setup(setup: dict, base: Scenario, edit: bool = False) -> Scenario:
     for s in suppliers:                                  # co dodavatelé dodávají, musí firma prodávat
         categories += [c for c in s["categories"] if c not in categories]
     categories = list(dict.fromkeys(categories))[:_BOUNDS["n_categories"][1]]
+    # sortiment mimo katalog simulace neumí: nezahazovat potichu (poznámka + unsupported_parts)
+    from story2data.data.baseline import _CATEGORIES
+    catalog = {_norm(c[0]) for c in _CATEGORIES}
+    unknown = [c for c in categories if _norm(c) not in catalog]
+    if unknown:
+        categories = [c for c in categories if _norm(c) in catalog]
+        for s in suppliers:
+            s["categories"] = [c for c in s["categories"] if _norm(c) in catalog]
+        notes.append(f"Sortiment mimo katalog simulace vynechán: {', '.join(unknown)}.")
+        setup.setdefault("unsupported", []).extend(f"sortiment „{c}“" for c in unknown)
     if regions and edit:
         # „přidej prodejnu v Ostravě“: k současné síti, nic nezmenšovat
         regions = _merge_regions(comp.get("regions"), regions)
@@ -279,6 +292,10 @@ def _apply_setup(setup: dict, base: Scenario, edit: bool = False) -> Scenario:
         comp["n_stores"] = max(comp["n_stores"], sum(len(r["store_cities"]) for r in regions))
     elif regions:
         named = sum(len(r["store_cities"]) for r in regions)
+        if setup.get("n_stores") is not None and int(setup["n_stores"]) < named:
+            # „dvě prodejny v Brně a jednu v Praze“: číslo patřilo městu, ne celé síti (celek < vyjmenované)
+            setup["n_stores"] = None
+            comp["n_stores"] = base.company.n_stores if edit else Company().n_stores
         # text vyjmenoval všechny prodejny („jedna v Praze, jedna v Brně“) -> síť jsou jen tato města;
         # jinak je zmíněné město jen část sítě („20 prodejen, jedna z nich v Brně“) a síť se nezmenšuje
         complete = all(r["store_cities"] for r in regions) and setup.get("n_stores") in (None, named)
@@ -476,6 +493,17 @@ def scenario_from_story(text: str, base: Scenario | None = None) -> Scenario:
     # poznámky k firmě (města, doplněné regiony…) v obou cestách, i bez LLM
     notes = [str(n) for n in setup.get("notes", [])] + list(sc.interpretation.notes)
     sc.interpretation = sc.interpretation.model_copy(update={"notes": notes})
+    return _with_setup_unsupported(sc, setup)
+
+
+def _with_setup_unsupported(sc: Scenario, setup: dict) -> Scenario:
+    """Co ze zadání firmy simulace neumí (např. sortiment mimo katalog) -> unsupported_parts, status nejvýš partial."""
+    extra = [str(x) for x in setup.get("unsupported", [])]
+    if not extra:
+        return sc
+    status = "partial" if sc.interpretation.status == "supported" else sc.interpretation.status
+    sc.interpretation = sc.interpretation.model_copy(update={
+        "status": status, "unsupported_parts": list(sc.interpretation.unsupported_parts) + extra})
     return sc
 
 
@@ -656,7 +684,7 @@ def _edit_heuristic(instruction: str, current: Scenario) -> Scenario:
     data["events"] = events
     data["interpretation"] = {"status": status, "source_text": current.interpretation.source_text,
                               "notes": notes, "unsupported_parts": unsupported}
-    return Scenario.model_validate(data)
+    return _with_setup_unsupported(Scenario.model_validate(data), setup)
 
 
 def edit_scenario(instruction: str, current: Scenario) -> Scenario:
@@ -696,4 +724,4 @@ def edit_scenario(instruction: str, current: Scenario) -> Scenario:
     status = "partial" if unsupported else ("unsupported" if out.get("status") == "unsupported" else "supported")
     notes = [str(n) for n in setup.get("notes", [])] + list(result.interpretation.notes)
     result.interpretation = result.interpretation.model_copy(update={"status": status, "notes": notes})
-    return result
+    return _with_setup_unsupported(result, setup)

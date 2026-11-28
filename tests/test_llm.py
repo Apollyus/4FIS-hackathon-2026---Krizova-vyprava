@@ -193,3 +193,16 @@ def test_live_llm(text, types, status, baseline, base):
     assert not any("LLM není k dispozici" in n for n in sc.interpretation.notes), sc.interpretation.notes
     assert {e.type for e in sc.events} >= types
     assert sc.interpretation.status == status, sc.interpretation
+
+
+def test_fallback_uses_only_existing_ids():
+    """Záložní vzor (combo: SUP05, REG3) v malé firmě: ID přesměrovaná na existující, s poznámkou."""
+    from story2data.data.baseline import build_baseline
+    from story2data.scenario import Company
+    small = Scenario(scenario_id="pribeh", company=Company(n_regions=2, n_stores=2, n_suppliers=3, n_categories=3, n_products=20, n_customers=100))
+    sc = fallback_example("Dodavatel zpožďuje a konkurence zlevní.", small, reason="test")
+    b = build_baseline(sc)
+    for e in sc.events:
+        assert e.params.get("supplier_id") in (None, *b.suppliers["supplier_id"])
+        assert e.params.get("region_id") in (None, *b.regions["region_id"])
+    assert sc.scenario_id == "pribeh" and any("ve firmě není" in n for n in sc.interpretation.notes)
