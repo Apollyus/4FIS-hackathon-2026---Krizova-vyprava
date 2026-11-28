@@ -166,13 +166,17 @@ class Audit:
         self.complaint_reasons = reasons
         oos_key = next((k for k in reasons if k and ("stock" in k or "availab" in k or "out" in k)), None)
         if oos_key:
-            r = self.q(f"""select count(*) n, sum(i.stock_open>5) instock from complaints c join inventory_daily i
-                           on i.date=c.date and i.store_id=c.store_id and i.product_id=c.product_id where c.reason='{oos_key}'""")
+            # stížnost může přijít se zpožděním -> hledáme vyprodání v posledních 10 dnech
+            r = self.q(f"""select count(*) n, sum(not exists (select 1 from inventory_daily i where i.store_id=c.store_id
+                             and i.product_id=c.product_id and i.date between date(c.date,'-10 day') and c.date
+                             and i.stock_close=0)) nostock
+                           from complaints c where c.reason='{oos_key}' and c.product_id is not null""")
             tot = self.v(f"select count(*) from complaints where reason='{oos_key}'")
             withp = int(r.n[0])
-            ins = int(r.instock[0] or 0)
-            self.add(B, "WARN" if withp and ins / withp > 0.2 else "INFO", f"Stížnost '{oos_key}' při zboží skladem (>5 ks ráno)",
-                     f"{ins}/{withp} s uvedeným produktem; bez produktu: {tot-withp}")
+            bad = int(r.nostock[0] or 0)
+            self.add(B, "WARN" if withp and bad / withp > 0.05 else "INFO",
+                     f"Stížnost '{oos_key}' bez vyprodání v posledních 10 dnech",
+                     f"{bad}/{withp} s uvedeným produktem; bez produktu: {tot-withp}")
 
     # ---- C. REALISTICKÉ ROZDĚLENÍ ---------------------------------------
     def realism(self):
