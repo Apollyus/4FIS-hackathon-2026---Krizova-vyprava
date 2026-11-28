@@ -16,6 +16,8 @@ import { nameFrom, namesQuery, runLabel, useNames } from '../names.ts'
 import { scenarioDiff } from '../scenarioDiff.ts'
 import { LAB_KEY, useLastMutation } from '../generation.ts'
 import { useRunState } from '../RunState.tsx'
+import { worldApi, worldRunId, WORLD_PREFIX } from '../api/world.ts'
+import WorldLab, { worldDiff } from '../components/WorldLab.tsx'
 import { DIFFICULTY_OPTIONS } from '../labels.ts'
 
 const metricValue = (name: string, v: number) =>
@@ -86,7 +88,7 @@ function Experiment({ scenario }: { scenario: Scenario }) {
   )
 }
 
-function Worlds({ title, color, rows, domain }: { title: string; color: string; rows: CounterfactualRow[]; domain: [number, number] }) {
+function Worlds({ title, color, rows, domain, format = money, axis = thousands }: { title: string; color: string; rows: CounterfactualRow[]; domain: [number, number]; format?: (v: number) => string; axis?: (v: number) => string }) {
   const data = fullWeeks(rows)
   const actual = rows.reduce((sum, row) => sum + row.revenue_actual, 0)
   const without = rows.reduce((sum, row) => sum + row.revenue_cf, 0)
@@ -98,8 +100,8 @@ function Worlds({ title, color, rows, domain }: { title: string; color: string; 
         <LineChart data={data} margin={{ top: 6, right: 12, left: 0, bottom: 0 }}>
           <CartesianGrid vertical={false} />
           <XAxis dataKey="date" tickFormatter={dateLabel} minTickGap={24} />
-          <YAxis width={72} tickFormatter={thousands} domain={domain} />
-          <Tooltip content={<ChartTooltip format={money} title={(date) => `týden od ${dateLabel(date)}`} />} />
+          <YAxis width={72} tickFormatter={axis} domain={domain} />
+          <Tooltip content={<ChartTooltip format={format} title={(date) => `týden od ${dateLabel(date)}`} />} />
           <Line dataKey="revenue_cf" name="Bez příčin" stroke="var(--text-tertiary)" strokeDasharray="5 4" strokeWidth={2} dot={false} isAnimationActive={false} />
           <Line dataKey="revenue_actual" name="S událostmi" stroke={color} strokeWidth={2} dot={false} isAnimationActive={false} />
         </LineChart>
@@ -113,12 +115,19 @@ const MAX_COMPARED = SERIES_COLORS.length - 1
 const letter = (i: number) => String.fromCharCode(65 + i)   // 0 -> A, 1 -> B…
 
 function Comparison({ a, others, labelOf }: { a: string; others: string[]; labelOf: (id: string) => string }) {
+  const world = !!worldRunId(a)
+  const labels = useNames(a).labels          // co je metrika (u sítě prodejen tržby, beze změny)
   const compares = useQueries({ queries: others.map((b) => ({ queryKey: ['compare', a, b], queryFn: () => api.compare(a, b) })) })
   // scénáře kvůli popisu „čím se běh liší od A“ (stejný klíč jako hlavní stránka -> z cache)
-  const details = useQueries({ queries: [a, ...others].map((id) => ({ queryKey: ['run', id], queryFn: () => api.run(id) })) })
+  const details = useQueries({ queries: [a, ...others].map((id) => ({ queryKey: ['run', id], queryFn: () => api.run(id), enabled: !world })) })
+  const worldSpecs = useQueries({ queries: [a, ...others].map((id) => ({ queryKey: ['world-run', worldRunId(id)], queryFn: () => worldApi.run(worldRunId(id)!), enabled: world })) })
   // názvy dodavatelů a regionů každého běhu z jeho vlastních dat (jiná firma = jiné názvy pro stejné ID)
   const names = useQueries({ queries: [a, ...others].map((id) => namesQuery(id)) })
   const diffOf = (i: number) => {
+    if (world) {
+      const wa = worldSpecs[0].data?.spec, wb = worldSpecs[i].data?.spec
+      return wa && wb ? worldDiff(wa, wb) : null
+    }
     const sa = details[0].data?.scenario, sb = details[i].data?.scenario
     if (!sa || !sb || !names[0].data || !names[i].data) return null
     const changes = scenarioDiff(sa, sb, nameFrom(names[0].data), nameFrom(names[i].data))
@@ -173,13 +182,13 @@ function Comparison({ a, others, labelOf }: { a: string; others: string[]; label
           </Table>
         </Table.ScrollContainer>
       </Panel>
-      <Panel icon={ChartLine} title="Týdenní tržby všech běhů" subtitle="Osa nezačíná od nuly.">
+      <Panel icon={ChartLine} title={world ? `Týdenní ${labels.metric.toLowerCase()} všech běhů` : 'Týdenní tržby všech běhů'} subtitle="Osa nezačíná od nuly.">
         <ResponsiveContainer width="100%" height={270}>
           <LineChart data={revenue} margin={{ top: 6, right: 12, left: 0, bottom: 0 }}>
             <CartesianGrid vertical={false} />
             <XAxis dataKey="period" tickFormatter={dateLabel} minTickGap={24} />
-            <YAxis width={72} tickFormatter={thousands} domain={paddedDomain(revenue.flatMap((row) => runs.map((r) => Number(row[r.key] ?? NaN)).filter(Number.isFinite)))} />
-            <Tooltip content={<ChartTooltip format={money} title={(date) => `týden od ${dateLabel(date)}`} />} />
+            <YAxis width={72} tickFormatter={labels.axis} domain={paddedDomain(revenue.flatMap((row) => runs.map((r) => Number(row[r.key] ?? NaN)).filter(Number.isFinite)))} />
+            <Tooltip content={<ChartTooltip format={labels.format} title={(date) => `týden od ${dateLabel(date)}`} />} />
             {runs.map((r) => <Line key={r.id} dataKey={r.key} name={r.name} stroke={r.color} strokeWidth={2} dot={false} isAnimationActive={false} />)}
           </LineChart>
         </ResponsiveContainer>
@@ -189,7 +198,7 @@ function Comparison({ a, others, labelOf }: { a: string; others: string[]; label
         {cfFailed ? <ErrorNote title="Svět bez příčin se nepodařilo načíst" error={cfFailed.error} />
           : cfs.some((q) => !q.data) ? <Loading title="Načítám světy bez příčin" />
           : <>
-            <div className="grid-2">{runs.map((r, i) => <Worlds key={r.id} title={r.name} color={r.color} rows={cfs[i].data!} domain={domain} />)}</div>
+            <div className="grid-2">{runs.map((r, i) => <Worlds key={r.id} title={r.name} color={r.color} rows={cfs[i].data!} domain={domain} format={labels.format} axis={labels.axis} />)}</div>
             <Legend items={[{ label: 'S událostmi (barva běhu)', color: 'var(--series-1)' }, { label: 'Bez příčin', color: 'var(--text-tertiary)' }]} />
           </>}
       </Panel>
@@ -201,12 +210,18 @@ let lastMode: 'ab' | 'curve' = 'ab'
 
 export default function LabPage() {
   const { runId, compareRunIds, setCompareRunIds } = useRunState()
-  const run = useQuery({ queryKey: ['run', runId], queryFn: () => api.run(runId), enabled: !!runId })
+  const world = !!worldRunId(runId)
+  const run = useQuery({ queryKey: ['run', runId], queryFn: () => api.run(runId), enabled: !!runId && !world })
   const runs = useQuery({ queryKey: ['runs'], queryFn: api.listRuns })
-  const others = (runs.data ?? []).filter((r) => r.run_id !== runId)
+  const worldRuns = useQuery({ queryKey: ['world-runs'], queryFn: worldApi.runs, enabled: world })
+  // svět se porovnává se světy (stejný datový model), síť prodejen se sítí prodejen
+  const others = world
+    ? (worldRuns.data ?? []).map((r) => ({ run_id: `${WORLD_PREFIX}${r.run_id}`, label: `${r.name} (${r.domain}), ${r.run_id.split('-').pop()}` })).filter((r) => r.run_id !== runId)
+    : (runs.data ?? []).filter((r) => r.run_id !== runId).map((r) => ({ run_id: r.run_id, label: '' }))
   const compared = compareRunIds.filter((id) => id !== runId).slice(0, MAX_COMPARED)
   const comparing = compared.length > 0
   const labelOfRun = (id: string) => {
+    if (worldRunId(id)) return others.find((r) => r.run_id === id)?.label ?? (id === runId ? 'vybraný svět' : id)
     const meta = (runs.data ?? []).find((r) => r.run_id === id)
     return meta ? runLabel(meta, { withCode: true }) : id
   }
@@ -219,6 +234,7 @@ export default function LabPage() {
     <>
       <PageHeader icon={FlaskConical} title="Lab" subtitle="Experimenty se stejnou firmou a stejnou náhodou: pokusy porovnají několik světů vedle sebe, křivka dopadu ukáže, jak výsledek roste s pákou." />
       {!runId ? <Empty icon={FlaskConical} title="Není vybraný žádný běh">Vyberte dataset v horní liště.</Empty>
+        : world ? <WorldLab key={runId} runId={runId} metric={names.labels.metric} />
         : run.isError ? <ErrorNote title="Scénář se nepodařilo načíst" error={run.error} onRetry={() => void run.refetch()} />
         : !run.data ? <Loading title="Načítám scénář" />
         : <>
@@ -230,7 +246,7 @@ export default function LabPage() {
               : <ImpactCurve key={runId} runId={runId} scenario={run.data.scenario} names={names.name} />}
         </>}
 
-      {mode === 'ab' && runId && others.length > 0 && (
+      {(mode === 'ab' || world) && runId && others.length > 0 && (
         <div className="row">
           <MultiSelect aria-label="Porovnat s běhy" placeholder={comparing ? 'Přidat další běh' : 'Nebo porovnat s už hotovými běhy'} w={{ base: '100%', sm: 520 }}
             clearable searchable withScrollArea={false} classNames={{ dropdown: 'run-dropdown' }} maxValues={MAX_COMPARED}
@@ -240,7 +256,7 @@ export default function LabPage() {
           <span className="hint">Až {MAX_COMPARED} běhů najednou.</span>
         </div>
       )}
-      {mode === 'ab' && comparing && <Comparison a={runId} others={compared} labelOf={labelOfRun} />}
+      {(mode === 'ab' || world) && comparing && <Comparison a={runId} others={compared} labelOf={labelOfRun} />}
     </>
   )
 }

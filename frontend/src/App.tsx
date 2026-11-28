@@ -168,7 +168,7 @@ function Shell() {
 
 // Svět z jiného oboru: Data a Průzkum dat jsou stejné stránky (analytika ve stejném tvaru z /api/world);
 // Lab a Agent zatím počítají s modelem sítě prodejen.
-const WORLD_LIMITED = ['/lab', '/agent']
+const WORLD_LIMITED: string[] = []
 function WorldLimited({ search }: { search: string }) {
   return (
     <Empty icon={Search} title="Pro jiný obor tahle stránka zatím není"

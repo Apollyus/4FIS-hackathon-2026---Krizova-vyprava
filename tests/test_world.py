@@ -177,3 +177,34 @@ def test_world_analysis_does_not_read_effects():
         b = analytics.investigate(hidden, conn)
         conn.close()
     assert a == b
+
+
+def test_world_agent_runs_with_world_tools_and_scores(runs):
+    """Agent nad světem: nástroje vidí tabulky světa, odpověď se skóruje proti příčinám světa."""
+    from types import SimpleNamespace
+
+    from story2data import agent as base
+    from story2data.world import agent as world_agent
+
+    rid = run(_load("eshop"), force=True)["meta"]["run_id"]
+    run_dir = run_path(rid)
+    answer = {"primary_cause": {"type": "change", "description": "výpadek dopravce PPL", "entity": "PPL"},
+              "start_date": "2026-04-06", "affected": {"groups": ["PPL"]}, "impact_estimate_pct": 3.0,
+              "evidence": [{"claim": "objednávky", "sql": "SELECT COUNT(*) FROM orders"}], "alternatives_rejected": [], "confidence": 0.7}
+    usage = SimpleNamespace(input_tokens=10, output_tokens=5, cache_creation_input_tokens=0, cache_read_input_tokens=0)
+    tool = lambda i, n, a: SimpleNamespace(type="tool_use", id=i, name=n, input=a)            # noqa: E731
+    replies = iter([SimpleNamespace(content=[tool("1", "list_tables", {})], stop_reason="tool_use", usage=usage),
+                    SimpleNamespace(content=[tool("2", "submit_answer", {"answer": answer})], stop_reason="tool_use", usage=usage)])
+    seen = []
+    client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(
+        create=lambda **kw: (seen.append(kw), next(replies))[1])))
+    model, status = base._prepare(run_dir)
+    out = base._execute(run_dir, model, status, client, world_agent.mode(run_dir))
+    assert out["state"] == "done", out
+    assert "e-shop" in seen[0]["system"].lower() or "káv" in seen[0]["system"].lower()
+    log = (run_dir / "agent_log.jsonl").read_text(encoding="utf-8")
+    assert "orders" in log and "store_visits_daily" not in log
+    res = world_agent.result(run_dir)
+    assert res["answer"]["primary_cause"]["description"] == "výpadek dopravce PPL"
+    assert set(res["score"]["breakdown"]) == {"cause_type", "entity", "timing", "scope", "evidence"}
+    assert res["score"]["breakdown"]["cause_type"] == 30.0 and res["score"]["breakdown"]["evidence"] == 5.0

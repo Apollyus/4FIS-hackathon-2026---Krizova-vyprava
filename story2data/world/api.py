@@ -10,7 +10,7 @@ import sqlite3
 import zipfile
 
 import pandas as pd
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
@@ -310,6 +310,69 @@ def ai_chart(run_id: str, body: QuestionIn) -> dict:
     except LLMUnavailable as exc:
         raise HTTPException(503, f"AI teď není dostupná ({exc}). Použijte přednastavené pohledy.") from exc
     except ChartError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/runs/{run_id}/agent", status_code=202)
+def start_agent(run_id: str, request: Request) -> dict:
+    """AI agent nad světem (stejná pravidla útraty jako u sítě prodejen: jen localhost nebo S2D_ALLOW_AGENT=1)."""
+    import os
+
+    from story2data import agent as runner
+    from story2data.world import agent as world_agent
+    host = request.client.host if request.client else ""
+    if host not in {"127.0.0.1", "::1", "testclient"} and os.getenv("S2D_ALLOW_AGENT") != "1":
+        raise HTTPException(403, "Spouštění agenta je na tomto serveru vypnuté. Správce ho povolí proměnnou S2D_ALLOW_AGENT=1.")
+    try:
+        return world_agent.start(_dir(run_id))
+    except runner.AgentBusy as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except runner.AgentError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@router.get("/runs/{run_id}/agent")
+def agent_result(run_id: str) -> dict:
+    from story2data.world import agent as world_agent
+    return world_agent.result(_dir(run_id))
+
+
+def _dir(run_id: str):
+    try:
+        return pipeline.run_path(run_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, f"Běh {run_id} neexistuje") from exc
+
+
+@router.get("/runs/{run_id}/compare/{other}")
+def compare(run_id: str, other: str) -> dict:
+    """Lab: CompareResult sítě prodejen pro dva světy (B může být upravená varianta A)."""
+    from story2data.world import analytics
+    sa, sb = _spec_of(run_id), _spec_of(other)
+    ca, cb = _conn(run_id), _conn(other)
+    try:
+        return analytics.compare(sa, ca, sb, cb)
+    finally:
+        ca.close()
+        cb.close()
+
+
+class SweepIn(BaseModel):
+    event_id: str                 # id efektu světa
+    field: str                    # strength (síla v %: násobek × 100 nebo podíl v %) | start_day
+    values: list[float]
+    seeds: int = 1
+
+
+@router.post("/runs/{run_id}/sweep")
+def sweep(run_id: str, body: SweepIn) -> dict:
+    """Lab – křivka dopadu: jedna páka jednoho efektu, jen generování v paměti (bez datasetu)."""
+    from story2data.world import analytics
+    if not 1 <= len(body.values) <= 20 or not 1 <= body.seeds <= 5:
+        raise HTTPException(422, "Nejvýš 20 hodnot a 5 náhod.")
+    try:
+        return analytics.sweep(_spec_of(run_id), body.event_id, body.field, body.values, body.seeds)
+    except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 
 

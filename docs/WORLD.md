@@ -9,7 +9,7 @@ oboru pustí buď hotový model sítě prodejen, nebo obecný svět (návrh mode
 Hotový svět se vybírá ve stejném výběru případu nahoře (skupina „Jiný obor“, v URL `?run=world:<run_id>`) a zobrazí se
 na stejné stránce **Data** jako síť prodejen (kontroly, seznam tabulek s náhledem a CSV, diagram schématu; backend
 `GET /api/world/runs/{id}/schema` a `layer` v `/tables` vrací tvar `/api/schema`) včetně Mapy. **Průzkum dat** je taky stejná stránka – viz Analytika níže. Dříve ukazoval průběh
-v čase, vlastní SQL a odhalení pravdy; Lab a Agent zatím umí jen síť prodejen a u světa to řeknou.
+v čase, vlastní SQL a odhalení pravdy; Lab a Agent fungují i pro svět (viz níže).
 nabídne „Navrhnout vlastní datový model“.
 V API je prefix `/api/world`, běhy žijí v `runs/world/`.
 
@@ -88,3 +88,12 @@ Popisky (co je metrika, skupiny, stopy, příčiny) dostávají přes `useNames(
 - **Zlomy**: `analytics.changepoint.detect` opakovaně (`detect_all`: po zlomu se hledá znovu proti nové úrovni).
 - **Hypotézy**: jedna na místo/stopu se zlomem („Pokles: výpůjčky – Jih“), pevné váhy (síla, velikost, shoda se zlomem celku).
 - Efekty (pravda) čte jen `truth` / `counterfactual` – test `test_world_analysis_does_not_read_effects`.
+
+## Agent a Lab nad světem
+
+- **Agent** (`world/agent.py`): stejná smyčka jako u sítě prodejen (`agent.start(…, mode=…)`), jen zadání podle oboru,
+  nástroje nad tabulkami světa (`WorldAgentSession`) a obecná odpověď (`primary_cause.description`, `affected.groups`).
+  Skóre (stejné části 30/20/15/20/15) proti efektům s rolí příčina. `POST/GET /api/world/runs/{id}/agent`.
+- **Lab** (`components/WorldLab.tsx`): pokusy = úprava efektů (síla, od, do, role) -> nový běh -> porovnání
+  (`GET /api/world/runs/{a}/compare/{b}`, stejný panel jako u sítě prodejen); křivka dopadu = jedna páka jednoho efektu
+  (`POST /api/world/runs/{id}/sweep`, síla v % nebo začátek ve dnech, stejná náhoda přes společnou horní mez).

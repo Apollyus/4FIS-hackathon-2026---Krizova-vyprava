@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bot, Check, Copy, Eye, FileSearch, Gauge, MessageSquareText, ScrollText } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api/client.ts'
+import { worldApi, worldRunId } from '../api/world.ts'
 import AgentRunner from '../components/AgentRunner.tsx'
 import { NoCaseYet, useDemo } from '../components/Demo.tsx'
 import { SHOW_BLIND_SCENARIOS } from '../features.ts'
@@ -19,7 +20,7 @@ const SCORE_PART: Record<string, { label: string; max: number }> = {
 }
 
 type Answer = {
-  primary_cause?: { type?: string; entity?: string | null }
+  primary_cause?: { type?: string; entity?: string | null; description?: string }   // description jen u světa z jiného oboru
   start_date?: string | null
   affected?: Record<string, string[] | undefined>
   impact_estimate_pct?: number | null
@@ -36,14 +37,15 @@ const impactText = (pctDrop: number) => (pctDrop >= 0 ? `pokles o ${pct(pctDrop)
 /** „Drogerie a nápoje Vltava (SUP01)“ – název z dat běhu, ID v závorce (agent pracuje s ID). */
 const withName = (name: (id: string) => string) => (id: string) => (name(id) === id ? id : `${name(id)} (${id})`)
 
-function AgentAnswer({ answer, name }: { answer: Answer; name: (id: string) => string }) {
+function AgentAnswer({ answer, name, metric }: { answer: Answer; name: (id: string) => string; metric?: string }) {
   const label = withName(name)
   const affected = Object.values(answer.affected ?? {}).flatMap((list) => list ?? [])
+  const description = answer.primary_cause?.type === 'none' ? causeLabel('none') : answer.primary_cause?.description
   const facts = [
-    ['Příčina', `${causeLabel(answer.primary_cause?.type ?? 'none')}${answer.primary_cause?.entity ? `: ${label(answer.primary_cause.entity)}` : ''}`],
+    ['Příčina', `${description ?? causeLabel(answer.primary_cause?.type ?? 'none')}${answer.primary_cause?.entity ? `: ${label(answer.primary_cause.entity)}` : ''}`],
     ['Začátek', answer.start_date ? longDate(answer.start_date) : 'neuveden'],
     ['Zasaženo', affected.length ? affected.map(label).join(', ') : 'neuvedeno'],
-    ['Odhadovaná ztráta tržeb', answer.impact_estimate_pct != null ? impactText(answer.impact_estimate_pct) : 'neuveden'],
+    [metric ? `Odhadovaný dopad (${metric.toLowerCase()})` : 'Odhadovaná ztráta tržeb', answer.impact_estimate_pct != null ? impactText(answer.impact_estimate_pct) : 'neuveden'],
     ['Jistota agenta', answer.confidence != null ? `${pct(answer.confidence * 100)} %` : 'neuvedena'],
   ]
   return (
@@ -83,7 +85,7 @@ function Detail({ runId }: { runId: string }) {
   return (
     <>
       <AgentRunner runId={runId} status={status} log={log} hasAnswer={!!answer} />
-      {answer ? <Panel icon={FileSearch} title="Závěr agenta"><AgentAnswer answer={answer as Answer} name={names.name} /></Panel>
+      {answer ? <Panel icon={FileSearch} title="Závěr agenta"><AgentAnswer answer={answer as Answer} name={names.name} metric={names.labels.world ? names.labels.metric : undefined} /></Panel>
         : !running && <Empty icon={FileSearch} title="Agent tenhle případ ještě neřešil">Spusťte ho tlačítkem výše. Stejné nástroje nabízí i MCP server, takže jde připojit i vlastního agenta.</Empty>}
       {score && (
         <Panel icon={Gauge} title={`Skóre ${score.total} ze 100`} subtitle="Hodnocení proti skryté pravdě.">
@@ -129,6 +131,24 @@ function Detail({ runId }: { runId: string }) {
 
 /** Příběh vybraného případu. Vidí ho jen uživatel – agentovi se neposílá, jinak by dostal řešení. */
 function CaseStory({ runId }: { runId: string }) {
+  if (worldRunId(runId)) return <WorldStory runId={runId} />
+  return <RetailStory runId={runId} />
+}
+
+/** Svět z jiného oboru: popis firmy, ze kterého AI navrhla datový model (agent ho nedostane). */
+function WorldStory({ runId }: { runId: string }) {
+  const run = useQuery({ queryKey: ['world-run', worldRunId(runId)], queryFn: () => worldApi.run(worldRunId(runId)!) })
+  if (run.isError) return <ErrorNote title="Případ se nepodařilo načíst" error={run.error} onRetry={() => void run.refetch()} />
+  if (!run.data) return <Loading title="Načítám případ" />
+  const story = run.data.spec.source_text.trim() || run.data.spec.description
+  return (
+    <Panel icon={MessageSquareText} title={`${run.data.meta.name} (${run.data.meta.domain})`} subtitle="Tenhle popis vidíte jen vy. Agent dostane pouze data, která z něj vznikla, a musí příčinu v nich sám najít.">
+      {story ? <blockquote className="story-quote">{story}</blockquote> : <p className="hint">Svět nemá uložený popis.</p>}
+    </Panel>
+  )
+}
+
+function RetailStory({ runId }: { runId: string }) {
   const run = useQuery({ queryKey: ['run', runId], queryFn: () => api.run(runId) })
   const runs = useQuery({ queryKey: ['runs'], queryFn: api.listRuns })
   const demo = useDemo()

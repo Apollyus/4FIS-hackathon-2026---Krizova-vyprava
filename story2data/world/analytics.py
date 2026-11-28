@@ -484,3 +484,80 @@ def schema_text(spec: WorldSpec, conn: sqlite3.Connection) -> str:
         fks = [f"{c.name} -> {c.ref_table}" for c in t.columns if c.kind == "ref"] + ([f"{spec.table(t.parent_table).id_column} -> {t.parent_table}"] if t.parent_table else [])
         lines.append(f"- {t.name} ({t.label or ''}): {cols}" + (f"  [FK: {'; '.join(fks)}]" if fks else ""))
     return "\n".join(lines)
+
+
+# ------------------------------------------------------------------ Lab: porovnání a křivka dopadu
+def _totals(spec: WorldSpec, tables: dict[str, pd.DataFrame]) -> dict:
+    """Hlavní metrika celkem a po týdnech + počty řádků faktů (z tabulek v paměti)."""
+    m = main_metric(spec)
+    df = tables[m.table]
+    vals = pd.to_numeric(df[m.column], errors="coerce") if m.column else pd.Series(1.0, index=df.index)
+    dates = pd.to_datetime(df["date"])
+    week = (dates - pd.to_timedelta(dates.dt.day_of_week, unit="D")).dt.strftime("%Y-%m-%d")
+    weekly = vals.groupby(week).sum().reindex(_weeks(spec)).fillna(0.0)
+    return {"metric": float(vals.sum()), "rows": len(df), "weekly": weekly,
+            "facts": {t.name: len(tables[t.name]) for t in spec.facts()}}
+
+
+def compare(spec_a: WorldSpec, conn_a: sqlite3.Connection, spec_b: WorldSpec, conn_b: sqlite3.Connection) -> dict:
+    """CompareResult sítě prodejen: ukazatele A vs B + týdenní hlavní metrika obou běhů."""
+    def read(spec, conn):
+        return {t.name: pd.read_sql_query(f'SELECT * FROM "{t.name}"', conn) for t in spec.facts()}
+    ta, tb = _totals(spec_a, read(spec_a, conn_a)), _totals(spec_b, read(spec_b, conn_b))
+    m = main_metric(spec_a)
+    rows = [(f"{m.label} celkem", ta["metric"], tb["metric"])]
+    rows += [(f"Počet: {(t.label or t.name).lower()}", ta["facts"][t.name], tb["facts"].get(t.name, 0)) for t in spec_a.facts()
+             if m.column or t.name != m.table]          # počet hlavní tabulky = metrika, nezdvojovat
+    if m.column:
+        rows.append(("Průměr na záznam", ta["metric"] / max(1, ta["rows"]), tb["metric"] / max(1, tb["rows"])))
+    metrics = [{"name": n, "a": round(a, 2), "b": round(b, 2), "diff": round(b - a, 2),
+                "diff_pct": round((b - a) / a * 100, 2) if a else 0.0} for n, a, b in rows]
+    revenue = [{"period": p, "a": round(float(ta["weekly"].get(p, 0)), 2), "b": round(float(tb["weekly"].get(p, 0)), 2)}
+               for p in _weeks(spec_a)]
+    return {"metrics": metrics, "revenue": revenue}
+
+
+def _with(spec: WorldSpec, effect_id: str, field: str, value: float) -> WorldSpec:
+    s = spec.model_copy(deep=True)
+    e = next(x for x in s.effects if x.id == effect_id)
+    if field == "start_day":
+        e.start = spec.start + pd.Timedelta(days=int(value)).to_pytimedelta()
+    elif e.kind == "share":
+        e.share = max(0.0, min(1.0, value / 100))
+    else:
+        e.factor = max(0.0, value / 100)
+    return s
+
+
+def sweep(spec: WorldSpec, effect_id: str, field: str, values: list[float], seeds: int = 1) -> dict:
+    """SweepResult sítě prodejen: jedna páka jednoho efektu (síla v % nebo začátek ve dnech), dopad na hlavní
+    metriku proti stejnému světu bez tohoto efektu. Stejná náhoda: všechny varianty mají společnou horní mez."""
+    from story2data.world.generate import generate
+    e = next((x for x in spec.effects if x.id == effect_id), None)
+    if e is None:
+        raise ValueError(f"Neznámý efekt: {effect_id}")
+    if field not in ("strength", "start_day"):
+        raise ValueError(f"Neznámá páka: {field}")
+    original = (((e.start or spec.start) - spec.start).days if field == "start_day"
+                else (e.share * 100 if e.kind == "share" else (e.factor if e.factor is not None else 1) * 100))
+    bound = spec if field == "start_day" or e.kind != "rate" else _with(spec, effect_id, "strength", max([original, 100.0, *values]))
+    points = []
+    impacts: dict[float, list[float]] = {v: [] for v in values}
+    last: dict[float, dict] = {}
+    for k in range(seeds):
+        seeded = lambda s: s.model_copy(update={"seed": spec.seed + k})      # noqa: E731
+        without = spec.model_copy(deep=True)
+        without.effects = [x for x in without.effects if x.id != effect_id]
+        base = _totals(spec, generate(seeded(without), bound_spec=seeded(bound)).tables)["metric"]
+        for v in values:
+            t = _totals(spec, generate(seeded(_with(spec, effect_id, field, v)), bound_spec=seeded(bound)).tables)
+            impacts[v].append((t["metric"] - base) / base * 100 if base else 0.0)
+            last[v] = t
+    for v in values:
+        arr = sorted(impacts[v])
+        q = lambda p: float(arr[min(len(arr) - 1, int(round(p * (len(arr) - 1))))])     # noqa: E731
+        t = last[v]
+        points.append({"value": v, "impact_pct": {"p10": round(q(0.1), 2), "p50": round(q(0.5), 2), "p90": round(q(0.9), 2)},
+                       "metrics": {"revenue": round(t["metric"], 2), "visitors": t["rows"], "conversion": 0.0,
+                                   "avg_basket": round(t["metric"] / max(1, t["rows"]), 2), "stockout_days": 0, "complaints": 0}})
+    return {"event_id": effect_id, "field": field, "original": round(original, 2), "seeds": seeds, "points": points}

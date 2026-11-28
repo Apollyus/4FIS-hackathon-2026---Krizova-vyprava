@@ -69,7 +69,7 @@ export const api = {
   roleViews: (id: string, role: string): Promise<ChartResult[]> =>
     USE_MOCK ? mocks.roleViews(role) : http(`${runPath(id)}/views/${encodeURIComponent(role)}`),
   sweep: (id: string, body: { event_id: string; field: string; values: number[]; seeds: number }): Promise<SweepResult> =>
-    USE_MOCK ? mocks.sweep(body) : post(`/runs/${encodeURIComponent(id)}/sweep`, body),
+    USE_MOCK ? mocks.sweep(body) : post(`${runPath(id)}/sweep`, body),
   aiChart: (id: string, question: string): Promise<ChartResult> =>
     USE_MOCK ? mocks.aiChart(question) : post(`${runPath(id)}/chart`, { question }),
   blind: (): Promise<BlindRun[]> => (USE_MOCK ? mocks.blind() : http('/blind')),
@@ -93,9 +93,9 @@ export const api = {
   counterfactual: (id: string, by: GroupBy = 'total'): Promise<CounterfactualRow[]> =>
     USE_MOCK ? mocks.counterfactual(id) : http(`${runPath(id)}/counterfactual?by=${by}`),
   compare: (a: string, b: string): Promise<CompareResult> =>
-    USE_MOCK ? mocks.compare(a, b) : http(`/runs/${encodeURIComponent(a)}/compare/${encodeURIComponent(b)}`),
+    USE_MOCK ? mocks.compare(a, b) : http(a.startsWith('world:') && b.startsWith('world:') ? `${runPath(a)}/compare/${encodeURIComponent(b.slice(6))}` : `/runs/${encodeURIComponent(a)}/compare/${encodeURIComponent(b)}`),
   /** Spustí AI agenta na pozadí (POST /runs/{id}/agent); průběh čte `agent(id)`. */
   startAgent: (id: string): Promise<AgentStatus> =>
-    USE_MOCK ? Promise.reject(new Error('S ukázkovými daty agenta spustit nejde.')) : post(`/runs/${encodeURIComponent(id)}/agent`, {}),
-  agent: (id: string): Promise<AgentRun> => (USE_MOCK ? mocks.agent(id) : http(`/runs/${encodeURIComponent(id)}/agent`)),
+    USE_MOCK ? Promise.reject(new Error('S ukázkovými daty agenta spustit nejde.')) : post(`${runPath(id)}/agent`, {}),
+  agent: (id: string): Promise<AgentRun> => (USE_MOCK ? mocks.agent(id) : http(`${runPath(id)}/agent`)),
 }
