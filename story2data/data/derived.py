@@ -30,6 +30,7 @@ NPS_COMPLAINT_WEIGHT = 1.0       # −1 bod za každou stížnost na 1000 návš
 # jen stížnosti, které souvisí s příběhem; quality/service jsou stálý šum, NPS by jen posunuly
 NPS_COMPLAINT_REASONS = ("out_of_stock", "price")
 NPS_SD = 1.6                     # rozptyl jednotlivých odpovědí
+NPS_MOOD_FLOOR = 3.5             # očekávané skóre prodejny neklesne pod tuto hodnotu
 _WINDOW = 7
 
 
@@ -82,7 +83,8 @@ def store_day_mood(scenario: Scenario, baseline: Baseline, sim: SimResult) -> np
         np.add.at(complaints, (cd["day"].to_numpy(dtype=np.int64), _index(baseline.stores["store_id"], cd["store_id"])),
                   cd["count"].to_numpy(dtype=float))
     per_1000 = 1000 * _rolling_sum(complaints, _WINDOW) / np.maximum(_rolling_sum(visitors, _WINDOW), 1)
-    return NPS_BASE_MEAN - NPS_OOS_WEIGHT * oos_share - NPS_COMPLAINT_WEIGHT * per_1000
+    # spodní mez: i v nejhorší krizi část zákazníků hodnotí slušně; bez ní vzniká nepřirozená špička na 0
+    return np.maximum(NPS_BASE_MEAN - NPS_OOS_WEIGHT * oos_share - NPS_COMPLAINT_WEIGHT * per_1000, NPS_MOOD_FLOOR)
 
 
 def build_nps_surveys(scenario: Scenario, baseline: Baseline, sim: SimResult,

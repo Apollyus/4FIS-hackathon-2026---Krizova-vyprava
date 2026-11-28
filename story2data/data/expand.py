@@ -31,6 +31,23 @@ TEMPLATES_PATH = Path(__file__).resolve().parents[2] / "data" / "complaint_templ
 LOYAL_SHARE_RECEIPTS = 0.40      # podíl účtenek s věrnostní kartou
 LOYAL_SHARE_COMPLAINTS = 0.50    # podíl stížností od registrovaného zákazníka
 _OOS_LOOKBACK_DAYS = 7           # {days} v textu = nejdelší výpadek za posledních 7 dní
+AWAY_SHARE_RECEIPTS = 0.15       # podíl účtenek s kartou od zákazníka jiné (ne domovské) prodejny
+
+# Jak velké „balení“ zákazník bere najednou: kusy stejného produktu jdou na účtenku pohromadě.
+# (min, max) kusů podle kategorie; neuvedené kategorie = 1–2 ks.
+_PACK_BY_CATEGORY = {
+    "Pečivo": (2, 6), "Mléčné": (1, 3), "Nápoje": (1, 4), "Ovoce a zelenina": (1, 4),
+    "Sladkosti": (1, 3), "Slané snacky": (1, 2), "Konzervy": (1, 3), "Zvířata": (1, 3),
+    "Trvanlivé": (1, 2), "Mražené": (1, 2), "Maso": (1, 2), "Lahůdky": (1, 2),
+}
+_PACK_DEFAULT = (1, 2)
+
+# Stížnosti: šablona důvodu + volitelný úvod a závěr -> stovky různých textů
+_COMPLAINT_INTROS = ["", "", "", "Dobrý den. ", "Dobrý den, mám stížnost. ", "Musím si postěžovat. ",
+                     "Už to píšu podruhé. ", "Zdravím. ", "Chodím k vám roky, ale tohle ne. ", "Dobrý den, prosím o nápravu. "]
+_COMPLAINT_OUTROS = ["", "", "", " Děkuji za vyřízení.", " Takhle to dál nejde.", " Zvažuju, že budu chodit jinam.",
+                     " Snad se to zlepší.", " Čekám odpověď.", " Jinak k vám chodím rád.", " Je to škoda.",
+                     " Prosím, řešte to.", " Díky."]
 
 
 # ---------------------------------------------------------------- pomocné funkce
@@ -54,8 +71,9 @@ def _per_day_uniform(seed: int, stream: str, day_counts: np.ndarray, n_cols: int
 
 
 def _assign_customers(seed: int, baseline: Baseline, store_idx: np.ndarray, day_counts: np.ndarray,
-                      share: float, key: int) -> np.ndarray:
-    """customer_id (věrný zákazník domovské prodejny) s pravděpodobností `share`, jinak None.
+                      share: float, key: int, away_share: float = 0.0) -> np.ndarray:
+    """customer_id s pravděpodobností `share`, jinak None. Zákazník je z domovské prodejny,
+    s pravděpodobností `away_share` kdokoli ze sítě (nakupuje cestou, v práci…).
     Řádky musí být seřazené podle dne."""
     cust = baseline.customers
     home = _index(baseline.stores["store_id"], cust["home_store_id"])
@@ -63,11 +81,15 @@ def _assign_customers(seed: int, baseline: Baseline, store_idx: np.ndarray, day_
     ids = cust["customer_id"].to_numpy(dtype=object)[order]
     counts = np.bincount(home, minlength=len(baseline.stores))
     starts = np.cumsum(counts) - counts
+    n_all = len(ids)
 
-    u = _per_day_uniform(seed, "customers", day_counts, 2, key)
+    u = _per_day_uniform(seed, "customers", day_counts, 3, key)
     n_here = counts[store_idx]
-    has = (u[0] < share) & (n_here > 0)
+    away = (u[2] < away_share) & (n_all > 0)
+    has = (u[0] < share) & ((n_here > 0) | away)
     pick = starts[store_idx] + np.minimum((u[1] * n_here).astype(np.int64), np.maximum(n_here - 1, 0))
+    pick_any = np.minimum((u[1] * n_all).astype(np.int64), max(n_all - 1, 0))
+    pick = np.where(away, pick_any, pick)
     out = np.full(len(store_idx), None, dtype=object)
     out[has] = ids[pick[has]]
     return out
@@ -82,9 +104,10 @@ def expand_transactions(scenario: Scenario, baseline: Baseline, sim: SimResult) 
     """-> (transactions, transaction_items)
 
     Postup (vše vektorově, náhoda po dnech):
-      1. každý prodaný kus = jeden prvek vektoru (den, prodejna, produkt),
-      2. skupina = (den, prodejna); počet účtenek R = round(kusy / 3), min 1, max návštěvníci,
-      3. kusy ve skupině náhodně zamíchat; prvních R kusů dostane každá účtenka po jednom
+      1. prodané kusy (den, prodejna, produkt) se rozdělí na balení podle kategorie
+         (pečivo 2–6 ks, mléčné 1–3 ks…, stream "packs"),
+      2. skupina = (den, prodejna); počet účtenek R = round(kusy / 3), min 1, max návštěvníci i počet balení,
+      3. balení ve skupině náhodně zamíchat; prvních R balení dostane každá účtenka po jednom
          (žádná účtenka není prázdná), zbytek se rozhodí náhodně,
       4. stejné (účtenka, produkt) se sečtou do jednoho řádku s qty.
     """
@@ -106,28 +129,41 @@ def expand_transactions(scenario: Scenario, baseline: Baseline, sim: SimResult) 
     p = _index(baseline.products["product_id"], spd["product_id"].to_numpy()[nz])
     q = sold[nz]
 
-    # 1. rozbalení na kusy, seřazené podle (den, prodejna, produkt) – nezávisle na pořadí řádků SimResult
+    # 1. rozbalení na balení (kusy stejného produktu, které zákazník bere najednou),
+    #    seřazené podle (den, prodejna, produkt) – nezávisle na pořadí řádků SimResult
     o = np.lexsort((p, s, day))
-    g_row = day[o] * S + s[o]                                   # skupina = den × prodejna
-    unit_g = np.repeat(g_row, q[o])
-    unit_p = np.repeat(p[o], q[o])
+    day_o, p_o, q_o = day[o], p[o], q[o]
+    g_row = day_o * S + s[o]                                    # skupina = den × prodejna
+    cat_name = dict(zip(baseline.categories["category_id"], baseline.categories["name"]))
+    packs = np.array([_PACK_BY_CATEGORY.get(cat_name.get(c, ""), _PACK_DEFAULT)
+                      for c in baseline.products["category_id"]], dtype=np.int64)   # [P, 2]
+    lo, hi = packs[p_o, 0], packs[p_o, 1]
+    u_pack = _per_day_uniform(seed, "packs", np.bincount(day_o, minlength=n_days), 1)[0]
+    k = np.minimum(lo + (u_pack * (hi - lo + 1)).astype(np.int64), hi)     # velikost balení pro řádek
+    nb = -(-q_o // k)                                                       # počet balení (ceil)
+    b_row = np.repeat(np.arange(len(q_o)), nb)
+    b_j = np.arange(len(b_row)) - np.repeat(np.cumsum(nb) - nb, nb)
+    b_size = np.minimum(k[b_row], q_o[b_row] - b_j * k[b_row])
+    unit_g, unit_p = g_row[b_row], p_o[b_row]                   # dál pracujeme s balením jako s „kusem“
     n_units = len(unit_g)
 
-    # 2. počet účtenek ve skupině
+    # 2. počet účtenek ve skupině (podle kusů; nesmí být víc účtenek než balení)
+    pieces_g = np.bincount(unit_g, weights=b_size, minlength=n_days * S).astype(np.int64)
     units_g = np.bincount(unit_g, minlength=n_days * S)
     visitors = np.zeros(n_days * S, dtype=np.int64)
     sd = sim.store_daily
     visitors[sd["day"].to_numpy(dtype=np.int64) * S + _index(baseline.stores["store_id"], sd["store_id"])] = \
         sd["visitors"].to_numpy(dtype=np.int64)
     R = np.where(units_g > 0,
-                 np.minimum(np.maximum(np.round(units_g / _MEAN_BASKET_UNITS), 1), np.maximum(visitors, 1)),
+                 np.minimum(np.minimum(np.maximum(np.round(pieces_g / _MEAN_BASKET_UNITS), 1),
+                                       np.maximum(visitors, 1)), units_g),
                  0).astype(np.int64)
 
-    # 3. zamíchat kusy ve skupině a rozdělit do účtenek (náhoda po dnech, stream "receipts")
+    # 3. zamíchat balení ve skupině a rozdělit do účtenek (náhoda po dnech, stream "receipts")
     units_per_day = units_g.reshape(n_days, S).sum(axis=1)
     u = _per_day_uniform(seed, "receipts", units_per_day, 2)
     perm = np.argsort(unit_g + u[0], kind="stable")             # celé číslo skupiny + [0,1) = míchání uvnitř
-    unit_p = unit_p[perm]
+    unit_p, b_size = unit_p[perm], b_size[perm]
     g_start = np.cumsum(units_g) - units_g
     pos = np.arange(n_units) - g_start[unit_g]
     R_u = R[unit_g]
@@ -135,8 +171,9 @@ def expand_transactions(scenario: Scenario, baseline: Baseline, sim: SimResult) 
     r_offset = np.cumsum(R) - R                                 # účtenky číslované podle (den, prodejna)
     rid = r_offset[unit_g] + r_local
 
-    # 4. řádky účtenek: (účtenka, produkt) -> qty
-    key, qty = np.unique(rid * P + unit_p, return_counts=True)
+    # 4. řádky účtenek: (účtenka, produkt) -> qty (součet kusů v balení)
+    key, inv = np.unique(rid * P + unit_p, return_inverse=True)
+    qty = np.bincount(inv, weights=b_size, minlength=len(key)).astype(np.int64)
     item_rid, item_p = key // P, key % P
     n_tx = int(R.sum())
     first = np.searchsorted(item_rid, np.arange(n_tx))
@@ -153,7 +190,7 @@ def expand_transactions(scenario: Scenario, baseline: Baseline, sim: SimResult) 
         "date": to_dates(scenario, tx_day),
         "store_id": store_ids[tx_s],
         "customer_id": _assign_customers(seed, baseline, tx_s, R.reshape(n_days, S).sum(axis=1),
-                                         LOYAL_SHARE_RECEIPTS, key=0),
+                                         LOYAL_SHARE_RECEIPTS, key=0, away_share=AWAY_SHARE_RECEIPTS),
         "total_amount": np.round(np.bincount(item_rid, weights=line_amount, minlength=n_tx), 2),
         "n_items": np.bincount(item_rid, minlength=n_tx),
     })
@@ -221,7 +258,10 @@ def expand_complaints(scenario: Scenario, baseline: Baseline, sim: SimResult) ->
     customer = _assign_customers(seed, baseline, s, day_counts, LOYAL_SHARE_COMPLAINTS, key=1)
 
     templates = load_templates()
-    u = _per_day_uniform(seed, "texts", day_counts, 1)[0]
+    u3 = _per_day_uniform(seed, "texts", day_counts, 3)
+    u = u3[0]
+    intro = np.minimum((u3[1] * len(_COMPLAINT_INTROS)).astype(np.int64), len(_COMPLAINT_INTROS) - 1)
+    outro = np.minimum((u3[2] * len(_COMPLAINT_OUTROS)).astype(np.int64), len(_COMPLAINT_OUTROS) - 1)
     oos_days = _stockout_days(scenario, baseline, sim)
     store_name = stores["name"].to_numpy(dtype=object)
     product_name = products["name"].to_numpy(dtype=object)
@@ -229,11 +269,12 @@ def expand_complaints(scenario: Scenario, baseline: Baseline, sim: SimResult) ->
     for i in range(n):
         variants = templates[reason_names[r[i]]]
         tpl = variants[min(int(u[i] * len(variants)), len(variants) - 1)]
-        texts.append(tpl.format(
+        body = tpl.format(
             store_name=store_name[s[i]],
             product_name=product_name[p[i]] if p[i] >= 0 else "zboží",
             days=max(int(oos_days[day[i], s[i], p[i]]), 1) if p[i] >= 0 else 1,
-        ))
+        )
+        texts.append(f"{_COMPLAINT_INTROS[intro[i]]}{body}{_COMPLAINT_OUTROS[outro[i]]}")
 
     product_out = np.full(n, None, dtype=object)
     product_out[p >= 0] = products["product_id"].to_numpy(dtype=object)[p[p >= 0]]

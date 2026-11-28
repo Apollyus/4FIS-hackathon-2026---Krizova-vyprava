@@ -84,6 +84,13 @@ def simulate(scenario: Scenario, baseline: Baseline) -> SimResult:
     category_of = _index_of(baseline.categories["category_id"], baseline.products["category_id"])
     region_of = _index_of(baseline.regions["region_id"], baseline.stores["region_id"])
     base_lead = baseline.suppliers["base_lead_time_days"].to_numpy(dtype=np.int64)[supplier_of]
+    reliability = (baseline.suppliers["reliability_rating"].to_numpy(dtype=float)[supplier_of]
+                   if "reliability_rating" in baseline.suppliers else None)
+    size_m2 = (baseline.stores["size_m2"].to_numpy(dtype=float) if "size_m2" in baseline.stores
+               else np.zeros(len(baseline.stores)))       # bez velikosti -> svátky neřešíme
+    # objednávací bod se přizpůsobuje poptávce: klouzavý průměr chtěných kusů vůči baseline
+    base_daily = np.maximum(baseline.store_base_visitors[:, None] * baseline.propensity, 1e-6)   # [S,P]
+    demand_ema = base_daily.copy()
     price = baseline.products["unit_price"].to_numpy(dtype=float)
     subs = rules.Substitution.build(baseline.substitute_of)
     # váha kategorií v nákupech prodejny – jak moc zákazníci vnímají cenový rozdíl
@@ -120,9 +127,11 @@ def simulate(scenario: Scenario, baseline: Baseline) -> SimResult:
                 MECHANICS[event.type].apply(event, d, intensity, drivers, baseline)
         driver_log.add(d, drivers)
 
-        dow = baseline.dow_profile[scenario.period.day_to_date(d).weekday()]
+        today = scenario.period.day_to_date(d)
+        dow = baseline.dow_profile[today.weekday()]
         visitors = rules.traffic(baseline.store_base_visitors, dow, drivers, churn,
                                  noise["traffic"], rng.gen(seed, "traffic", d))
+        visitors = np.round(visitors * rules.holiday_traffic(today, size_m2)).astype(np.int64)
         wanted = rules.demand(visitors, baseline.propensity, drivers, noise["demand"],
                               rng.gen(seed, "demand", d))
 
@@ -133,9 +142,14 @@ def simulate(scenario: Scenario, baseline: Baseline) -> SimResult:
         sold, lost, substituted_in = rules.sell(wanted, available, subs, rng.gen(seed, "substitution", d))
         stock = available - sold
 
-        s, p, qty, lead = rules.replenish(stock + on_order, baseline.reorder_point, baseline.order_up_to,
+        if visitors.sum() > 0:      # zavřený sváteční den průměr nekazí
+            demand_ema += (wanted - demand_ema) / rules.REORDER_MEMORY_DAYS
+        scale = np.clip(demand_ema / base_daily, rules.REORDER_SCALE[0], rules.REORDER_SCALE[1])
+        reorder_point = np.maximum(np.ceil(baseline.reorder_point * scale), 1).astype(np.int64)
+        order_up_to = np.maximum(np.ceil(baseline.order_up_to * scale), reorder_point + 1).astype(np.int64)
+        s, p, qty, lead = rules.replenish(stock + on_order, reorder_point, order_up_to,
                                           base_lead, drivers.lead_time_extra[supplier_of], noise,
-                                          rng.gen(seed, "leadtime", d))
+                                          rng.gen(seed, "leadtime", d), reliability=reliability)
         on_order[s, p] += qty
         arrive = d + lead
         inside = arrive < n_days

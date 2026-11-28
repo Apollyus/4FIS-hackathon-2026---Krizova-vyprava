@@ -254,3 +254,28 @@ def test_difficulty_changes_noise_but_not_the_story(base):
     assert noise["easy"] < noise["medium"] < noise["hard"], noise
     assert late["easy"] < late["medium"] < late["hard"], late
     assert min(drop.values()) > 0.10, drop
+
+
+def test_holiday_traffic_keeps_catch_up_in_same_week():
+    """Velké prodejny mají ve svátek zavřeno; nákupy se dohánějí den předem, u pondělního svátku v úterý,
+    aby týden se svátkem neztratil celý den a předchozí týden nedostal umělý nárůst."""
+    from datetime import date, timedelta
+    sizes = np.array([150.0, 800.0])                      # malá prodejna má otevřeno vždy
+    def mult(d):
+        return rules.holiday_traffic(d, sizes)
+
+    assert rules._easter_sunday(2025) == date(2025, 4, 20) and rules._easter_sunday(2026) == date(2026, 4, 5)
+    easter_monday = date(2026, 4, 6)
+    assert list(mult(easter_monday)) == [1.0, 0.0]
+    assert list(mult(easter_monday - timedelta(days=1))) == [1.0, 1.0]   # neděle minulého týdne beze změny
+    assert mult(easter_monday + timedelta(days=1))[1] == 1.0 + rules.PRE_HOLIDAY_UPLIFT
+    may8 = date(2026, 5, 8)                                               # pátek
+    assert mult(may8 - timedelta(days=1))[1] == 1.0 + rules.PRE_HOLIDAY_UPLIFT
+    assert mult(may8 + timedelta(days=1))[1] == 1.0
+    # každý týden Po–Ne v roce: ke každému zavřenému dni patří dohnání ve stejném týdnu (Vánoce: 2 dny zavřeno)
+    d = date(2026, 1, 5)
+    while d.year == 2026:
+        week = sum(mult(d + timedelta(days=i))[1] for i in range(7))
+        n_closed = sum(rules._is_closed(d + timedelta(days=i)) for i in range(7))
+        assert week == 7.0 - n_closed + (rules.PRE_HOLIDAY_UPLIFT if n_closed else 0.0), d
+        d += timedelta(days=7)

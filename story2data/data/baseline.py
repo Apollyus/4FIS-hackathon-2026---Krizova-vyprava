@@ -26,6 +26,9 @@ from story2data.types import Baseline
 
 # klíče pro rng.gen(seed, "baseline", klíč) – NEPŘEČÍSLOVÁVAT (změnilo by to data všech runů)
 _K_STORES, _K_SUPPLIERS, _K_ASSIGN, _K_PRODUCTS, _K_CUSTOMERS, _K_HIDDEN = 1, 2, 3, 4, 5, 6
+_K_STORE_CHARACTER = 7   # lokalita a kupní síla prodejny (vlastní stream, ať nemění ostatní skryté parametry)
+_LOCATION_SIGMA = 0.25   # rozptyl návštěvnosti nezávislý na velikosti (lokalita, konkurence v okolí)
+_CONVERSION_RANGE = (0.80, 1.20)   # násobek konverze/košíku prodejny (kupní síla, typ zákazníků)
 
 # ---------------------------------------------------------------- statické číselníky
 # (název regionu, města v regionu)
@@ -352,12 +355,18 @@ def build_baseline(scenario: Scenario) -> Baseline:
     r = gen(seed, "baseline", _K_HIDDEN)
     size_rank = (size_m2 - size_m2.min()) / max(size_m2.max() - size_m2.min(), 1)
     store_base_visitors = np.round(300 + 1200 * size_rank * r.uniform(0.85, 1.0, size=n_st)).clip(300, 1500)
+    # každá prodejna má vlastní lokalitu a klientelu -> obrat není čistě úměrný m², konverze se liší
+    rc = gen(seed, "baseline", _K_STORE_CHARACTER)
+    location = rc.lognormal(0.0, _LOCATION_SIGMA, size=n_st)
+    conversion_tilt = rc.uniform(*_CONVERSION_RANGE, size=n_st)
+    store_base_visitors = np.round(store_base_visitors * location).clip(300, 1500)
 
     # popularita produktu × drobná odchylka prodejny; normalizace na cílové kusy na návštěvníka
     popularity = r.lognormal(0.0, 0.6, size=n_p)
     store_tilt = r.lognormal(0.0, 0.15, size=(n_st, n_p))
     w = popularity[None, :] * store_tilt
-    propensity = w / w.sum(axis=1, keepdims=True) * (_TARGET_CONVERSION * _MEAN_BASKET_UNITS)
+    propensity = (w / w.sum(axis=1, keepdims=True) * (_TARGET_CONVERSION * _MEAN_BASKET_UNITS)
+                  * conversion_tilt[:, None])
 
     # substitut: jiný produkt stejné kategorie od jiného dodavatele s nejbližší cenou
     substitute_of = np.full(n_p, -1, dtype=int)
