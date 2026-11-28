@@ -265,3 +265,39 @@ def test_edit_adds_exactly_one_store_in_the_city():
 def test_llm_edit_sees_the_real_network():
     text = story._settings_text(story.Scenario(scenario_id="x"))
     assert "Jižní Morava (Brno" in text and "dodavatelé (co dodávají)" in text and "sortiment:" in text
+
+
+def test_llm_empty_strings_mean_not_mentioned(monkeypatch):
+    """Textová pole nastavení nemají null (limit union typů) – "" od LLM = text neuvádí = výchozí hodnota."""
+    monkeypatch.setattr(story, "complete_json", lambda *a, **k: {
+        **{k: None for k in story._SETUP_SCHEMA["required"]}, "unsupported": [], "notes": [],
+        "company_name": "", "period_start": "", "difficulty": "", "n_stores": 7})
+    monkeypatch.setattr(interpreter, "interpret", lambda text, baseline, sc: sc)
+    sc = story.scenario_from_story("Síť 7 prodejen.")
+    base = story.Scenario(scenario_id="pribeh")
+    assert sc.company.n_stores == 7
+    assert (sc.company.name, sc.period.start, sc.difficulty) == (base.company.name, base.period.start, base.difficulty)
+
+
+REAL = ("Síť 6 supermarketů ve 3 regionech: Praha, Brno a Ostrava, data za rok 2024. Průměrný nákup je 384 Kč. "
+        "Obchodní marže je kolem 28 %. V prosinci jsou tržby o 15 % nad průměrem, v lednu a únoru jsou slabší. "
+        "O svátcích mají prodejny zavřeno. Od května začne dodavatel mléčných výrobků dodávat pozdě, až o 5 dní.")
+
+
+def test_heuristic_calendar_year_includes_leap_day():
+    assert story.scenario_from_story(REAL).period.days == 366          # rok 2024 = i 31. 12.
+
+
+def test_heuristic_direction_comes_from_words_next_to_number():
+    """„o 15 % nad průměrem, v lednu … slabší“ je +15 (dřív −15 kvůli „slabší“ jinde ve větě) a běžný vzorec = kulisa."""
+    shift = next(e for e in story.scenario_from_story(REAL).events if e.type == "demand_shift")
+    assert shift.params["change_pct"] == 15 and shift.role == "background"
+    assert story._demand_change(story._prep("v létě o 25 % méně zákazníků")) == -25
+    assert story._demand_change(story._prep("na podzim o 10 % víc objednávek")) == 10
+
+
+def test_heuristic_reports_numbers_it_cannot_set():
+    """Věta o firmě s číslem, které nastavení nepoužilo, nesmí zmizet potichu (stejně jako přes LLM)."""
+    parts = " ".join(story.scenario_from_story(REAL).interpretation.unsupported_parts)
+    assert "384 Kč" in parts and "28 %" in parts and "zavřeno" in parts
+    assert "6 supermarketů" not in parts                               # převzaté nastavení se nehlásí
