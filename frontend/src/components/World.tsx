@@ -1,5 +1,5 @@
 // Jiný obor než síť prodejen: text -> vlastní datový model a vzorce (LLM) -> dataset -> průzkum dat -> odhalení pravdy.
-// Backend: story2data/world (běhy v runs/world). V aplikaci je to režim stránky Scénář (WorldBuilder) a stránka Data
+// Backend: story2data/world (běhy v runs/world). Obor pozná „Z pár vět“ samo (POST /api/world/classify); úprava je v Krok po kroku (WorldBuilder) a stránka Data
 // pro vybraný svět (WorldData); ve výběru případu nese běh předponu „world:“ (viz worldRunId).
 import { Accordion, Button, Pagination, Select, Table, Textarea, TextInput } from '@mantine/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -17,6 +17,8 @@ type Draft = { text: string; spec: WorldSpec | null }
 const loadDraft = (): Draft => {
   try { return { text: '', spec: null, ...JSON.parse(sessionStorage.getItem(KEY) ?? '{}') } } catch { return { text: '', spec: null } }
 }
+/** Svět vzniklý v „Z pár vět“ se otevře v Krok po kroku (WorldBuilder si draft načte při založení). */
+export const saveWorldDraft = (d: Draft) => saveDraft(d)
 const saveDraft = (d: Draft) => { try { sessionStorage.setItem(KEY, JSON.stringify(d)) } catch { /* plné úložiště */ } }
 
 const ROLE = { cause: { label: 'příčina', tone: 'accent' }, background: { label: 'kulisa', tone: 'neutral' }, decoy: { label: 'falešná stopa', tone: 'amber' } } as const
@@ -321,12 +323,12 @@ export function WorldData({ runId }: { runId: string }) {
   )
 }
 
-// ------------------------------------------------------------------ režim „Jiný obor“ na stránce Scénář
-export function WorldBuilder({ initialText }: { initialText?: string }) {
+// ------------------------------------------------------------------ Scénář → Krok po kroku, když jde o jiný obor než síť prodejen
+export function WorldBuilder() {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const { setRunId } = useRunState()
-  const [draft, setDraft] = useState<Draft>(() => (initialText ? { ...loadDraft(), text: initialText } : loadDraft()))
+  const [draft, setDraft] = useState<Draft>(loadDraft)
   const update = (next: Partial<Draft>) => setDraft((d) => { const n = { ...d, ...next }; saveDraft(n); return n })
   const [instruction, setInstruction] = useState('')
   const [since, setSince] = useState(0)

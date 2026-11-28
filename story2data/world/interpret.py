@@ -236,6 +236,45 @@ def fallback(text: str, reason: str = "") -> WorldSpec:
     return spec.model_copy(update={"notes": [note], "source_text": text, "unsupported_parts": []})
 
 
+# ------------------------------------------------------------------ který generátor? (jedno textové pole pro všechno)
+# Síť prodejen má hotový model (story2data/story), cokoli jiného jde do obecného světa. Uživatel nic nevolí:
+# „Z pár vět“ se nejdřív zeptá tady. Jednoznačné texty se rozhodnou podle slov bez LLM, sporné rozhodne LLM.
+_RETAIL = ["prodejn", "supermarket", "obchod", "pobock", "maloobchod", "dodavatel", "regal", "sortiment", "potravin"]
+_OTHER = [w for words in _KEYWORDS.values() for w in words] + [
+    "skol", "knihovn", "nemocnic", "ordinac", "hotel", "restaurac", "kavarn", "kino", "divadl", "banka", "pojist",
+    "letist", "doprav", "taxi", "kadernic", "salon", "bazen", "lyzar", "ubytov", "aplikac", "saas", "uzivatel",
+    "klinik", "pacient", "student", "call centr", "hrist", "vyrob", "tovarn", "sklad",
+]
+_CLASSIFY_SCHEMA = {
+    "type": "object", "additionalProperties": False,
+    "properties": {"retail": {"type": "boolean"}, "domain": {"type": "string"}},
+    "required": ["retail", "domain"],
+}
+_CLASSIFY_SYSTEM = (
+    "Rozhodni, jestli text popisuje síť kamenných prodejen se zbožím (supermarkety, potraviny, drogerie, "
+    "obchody s regiony, dodavateli zboží, cenami a konkurencí) – pak retail=true. Cokoli jiného (posilovna, "
+    "e-shop, servis, škola, hotel, aplikace, výroba…) je retail=false. Když text obor neuvádí a mluví jen o "
+    "prodejnách, regionech, dodávkách, slevách nebo kampaních, je to retail=true. "
+    "domain = obor 1–3 slovy česky (např. „síť prodejen“, „posilovna“)."
+)
+
+
+def classify(text: str) -> dict:
+    """Text -> {"retail": bool, "domain": str, "source": "keywords"|"llm"|"fallback"}."""
+    t = _norm(text)
+    retail_hits = sum(w in t for w in _RETAIL)
+    other_hits = sum(w in t for w in _OTHER)
+    if retail_hits and not other_hits:
+        return {"retail": True, "domain": "síť prodejen", "source": "keywords"}
+    try:
+        out = complete_json(_CLASSIFY_SYSTEM, f"Text:\n{text.strip()}", _CLASSIFY_SCHEMA, timeout_s=30.0, max_tokens=200)
+        return {"retail": bool(out.get("retail")), "domain": str(out.get("domain") or ""), "source": "llm"}
+    except LLMUnavailable:
+        # bez LLM: jiný obor jen při jasné stopě, jinak hotový model sítě prodejen (ten má i offline fallback)
+        retail = not (other_hits > retail_hits)
+        return {"retail": retail, "domain": "síť prodejen" if retail else "jiný obor", "source": "fallback"}
+
+
 def load_example(world_id: str) -> WorldSpec:
     path = WORLDS_DIR / f"{world_id}.json"
     if not path.exists() or path.parent != WORLDS_DIR:

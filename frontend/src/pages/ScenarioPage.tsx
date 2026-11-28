@@ -1,16 +1,18 @@
-// Scénář – tři cesty: „z pár vět“ (rovnou dataset), krok po kroku (text → interpretace → úprava → generování)
-// a jiný obor než síť prodejen (AI navrhne vlastní datový model, components/World.tsx).  Vlastník: David.  Zadání: docs/tasks/03_david_ui.md
+// Scénář – dvě cesty: „z pár vět“ (rovnou dataset) a krok po kroku (text → interpretace → úprava → generování).
+// Obor uživatel nevolí: „z pár vět“ nejdřív pozná, jestli jde o síť prodejen (hotový model), nebo jiný obor
+// (posilovna, e-shop…, AI navrhne vlastní datový model, components/World.tsx). Krok po kroku pak upravuje to, co vzniklo.  Vlastník: David.  Zadání: docs/tasks/03_david_ui.md
 import { Accordion, Button, NumberInput, SegmentedControl, Select, TextInput, Textarea } from '@mantine/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, CalendarRange, MessageSquareText, PenLine, Plus, Settings2, Sparkles, Undo2, Wand2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { api } from '../api/client.ts'
+import { api, USE_MOCK } from '../api/client.ts'
 import type { RunResult, Scenario, ScenarioEvent, StoryResult } from '../api/types.ts'
+import { worldApi, WORLD_PREFIX, type WorldRun, type WorldSpec } from '../api/world.ts'
 import Dictation, { joinText } from '../components/Dictation.tsx'
 import EventEditor, { Timeline } from '../components/EventEditor.tsx'
 import { ErrorNote, Loading, Note, PageHeader, Panel, Tag } from '../components/ui.tsx'
-import { WorldBuilder } from '../components/World.tsx'
+import { WorldBuilder, saveWorldDraft } from '../components/World.tsx'
 import { worldRunId } from '../api/world.ts'
 import { COMPANY_FIELDS, EVENT_KINDS, brokenEvents, describeChanges, entityLabel, isValidDate } from '../events.ts'
 import { CREATE_KEY, STORY_KEY, useLastMutation } from '../generation.ts'
@@ -23,6 +25,8 @@ const QUICK_EXAMPLES = [
   { label: 'Cenová válka', text: '12 prodejen ve 4 regionech, půl roku 2026. Od března konkurence v Brně zlevní o 15 %.' },
   { label: 'Dvě příčiny najednou', text: '12 prodejen ve 4 regionech, půl roku 2026. Od března dodavatel nápojů dodává o 6 dní později. V dubnu navíc konkurence v Praze zlevní o 12 %.' },
   { label: 'Nic se nestalo', text: '12 prodejen ve 4 regionech, půl roku 2026. Nic mimořádného se nestalo.' },
+  // jiný obor: aplikace ho pozná sama a navrhne vlastní datový model
+  { label: 'Posilovna', text: 'Síť posiloven ve 3 městech, asi 2 000 členů s měsíční nebo roční permanentkou, rok 2025. Špička ve všední dny 17–19 h, v lednu nápor nových členů. Od září zdražila měsíční permanentka o 20 % a začali odcházet studenti.' },
 ]
 
 // úprava větou v režimu krok po kroku – co jde říct (firma, období, obtížnost i události)
@@ -41,16 +45,33 @@ const STATUS = {
 } as const
 
 // rozepsaná práce přežije přechod na jinou stránku a zpět i přenačtení (F5, HMR) – drží ji sessionStorage
-type Draft = { mode: string; quick: string; story: string; edit: string; scenario: Scenario | null }
+// kind: co vzniklo naposledy z „z pár vět“ – podle toho Krok po kroku ukáže síť prodejen, nebo datový model jiného oboru
+type Draft = { mode: string; kind: 'retail' | 'world'; quick: string; story: string; edit: string; scenario: Scenario | null }
 const DRAFT_KEY = 'story2data.scenario-draft'
 let appliedQuickAt = 0   // který výsledek „z pár vět“ už formulář převzal (přežije odchod ze stránky)
-const draft: Draft = { mode: 'quick', quick: '', story: '', edit: '', scenario: null, ...loadDraft() }   // začíná prázdné, příklady jsou na kliknutí
+const draft: Draft = { mode: 'quick', kind: 'retail', quick: '', story: '', edit: '', scenario: null, ...loadDraft() }   // začíná prázdné, příklady jsou na kliknutí
 function loadDraft(): Partial<Draft> {
   try { return JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? '{}') as Partial<Draft> } catch { return {} }
 }
 function saveDraft(next: Partial<Draft>) {
   Object.assign(draft, next)
   try { sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft)) } catch { /* plné úložiště: zůstane aspoň v paměti */ }
+}
+
+// výsledek „z pár vět“: síť prodejen (StoryResult), nebo svět jiného oboru; run.run_id nese u světa předponu world:,
+// takže ho kostra aplikace (useFollowGenerated) vybere stejně jako běh sítě prodejen
+type QuickResult =
+  | ({ kind: 'retail' } & StoryResult)
+  | { kind: 'world'; domain: string; spec: WorldSpec; world: WorldRun; run: { run_id: string } }
+type QuickInput = { text: string; as?: 'world' }
+
+async function generateFromText({ text, as }: QuickInput): Promise<QuickResult> {
+  // bez backendu (ukázková data) jen síť prodejen
+  const domain = as === 'world' ? null : USE_MOCK ? { retail: true, domain: 'síť prodejen' } : await worldApi.classify(text)
+  if (domain?.retail) return { kind: 'retail', ...(await api.story(text)) }
+  const spec = await worldApi.interpret(text)
+  const world = await worldApi.createRun(spec)
+  return { kind: 'world', domain: domain?.domain || spec.domain, spec, world, run: { run_id: `${WORLD_PREFIX}${world.meta.run_id}` } }
 }
 
 function dataIssuesText(d: NonNullable<Scenario['data_issues']>) {
@@ -78,9 +99,8 @@ export default function ScenarioPage() {
   const { runId, setRunId } = useRunState()
   const queryClient = useQueryClient()
   const examples = useQuery({ queryKey: ['examples'], queryFn: api.examples })
-  const [mode, setMode] = useState(draft.mode)
-  const [worldText, setWorldText] = useState<string | undefined>()   // text předaný z „Z pár vět“ do „Jiný obor“
-  const toWorld = (text: string) => { setWorldText(text); setMode('world') }
+  const [mode, setMode] = useState(draft.mode === 'world' ? 'manual' : draft.mode)
+  const [kind, setKind] = useState(draft.kind)
   const [quickText, setQuickText] = useState(draft.quick)
   const [story, setStory] = useState(draft.story)
   const [scenario, setScenario] = useState<Scenario | null>(draft.scenario)
@@ -90,7 +110,7 @@ export default function ScenarioPage() {
   const [instruction, setInstruction] = useState(draft.edit)
   // poslední úprava větou: co se změnilo + předchozí scénář pro „Vrátit zpět“
   const [lastEdit, setLastEdit] = useState<{ text: string; prev: Scenario; changes: string[] } | null>(null)
-  useEffect(() => { saveDraft({ mode, quick: quickText, story, edit: instruction, scenario }) }, [mode, quickText, story, instruction, scenario])
+  useEffect(() => { saveDraft({ mode, kind, quick: quickText, story, edit: instruction, scenario }) }, [mode, kind, quickText, story, instruction, scenario])
 
   const replaceScenario = (next: Scenario) => { setScenario(next); setOpenEvent(null); setRevision((r) => r + 1) }
   // vybraný případ (horní lišta): prázdný formulář začne jeho scénářem; rozpracovaný koncept se nepřepisuje,
@@ -128,11 +148,14 @@ export default function ScenarioPage() {
   // ale přesměrování jen když uživatel na stránce pořád je (callback z mutate() se po odmontování nevolá).
   const quick = useMutation({
     mutationKey: STORY_KEY, gcTime: Infinity,
-    mutationFn: (text: string) => api.story(text),
-    onSuccess: (result) => { saveDraft({ scenario: result.scenario }); void refreshRuns() },
+    mutationFn: generateFromText,
+    onSuccess: (result, { text }) => {
+      if (result.kind === 'retail') { saveDraft({ kind: 'retail', scenario: result.scenario }); void refreshRuns() }
+      else { saveDraft({ kind: 'world' }); saveWorldDraft({ text, spec: result.spec }); void queryClient.invalidateQueries({ queryKey: ['world-runs'] }) }
+    },
   })
   const create = useMutation({ mutationKey: CREATE_KEY, gcTime: Infinity, mutationFn: (s: Scenario) => api.createRun(s), onSuccess: () => void refreshRuns() })
-  const quickState = useLastMutation<StoryResult, string>(STORY_KEY)
+  const quickState = useLastMutation<QuickResult, QuickInput>(STORY_KEY)
   const createState = useLastMutation<RunResult, Scenario>(CREATE_KEY)
   const quickPending = quickState?.status === 'pending'
   const createPending = createState?.status === 'pending'
@@ -142,15 +165,19 @@ export default function ScenarioPage() {
   useEffect(() => {
     if (!quickResult || !quickState || quickState.submittedAt === appliedQuickAt) return
     appliedQuickAt = quickState.submittedAt
+    setKind(quickResult.kind)
+    if (quickResult.kind === 'world') return     // datový model si WorldBuilder načte ze svého draftu
     replaceScenario(quickResult.scenario)
     setStory(quickResult.scenario.interpretation.source_text)
     setLastEdit(null)
   }, [quickResult, quickState])
-  const runQuick = (text: string) => quick.mutate(text, {
+  const runQuick = (input: QuickInput) => quick.mutate(input, {
     onSuccess: (result) => {
       // formulář převezme výsledek efekt výše, vybraný běh přepne kostra aplikace (useFollowGenerated)
+      // jiný obor: průzkum dat zatím umí jen síť prodejen, takže rovnou na Data
+      if (result.kind === 'world') openRun(result.run.run_id, 'data')
       // když aplikace pochopila všechno, jde se rovnou na průzkum dat; jinak nejdřív ukážeme, co pochopila
-      if (result.scenario.interpretation.status === 'supported') openRun(result.run.run_id, 'investigation')
+      else if (result.scenario.interpretation.status === 'supported') openRun(result.run.run_id, 'investigation')
     },
   })
   const runCreate = (s: Scenario) => create.mutate(s, { onSuccess: (run) => openRun(run.run_id, 'data') })
@@ -169,13 +196,13 @@ export default function ScenarioPage() {
 
   return (
     <>
-      <PageHeader icon={PenLine} title="Scénář" subtitle="Popište, co se ve firmě stalo. Aplikace nasimuluje firmu den po dni a vytvoří propojená data, ve kterých ten příběh jde dohledat. Síť prodejen má hotový model, pro jiný obor (posilovna, e-shop, servis…) navrhne datový model AI.">
-        <SegmentedControl value={mode} onChange={setMode} data={[{ value: 'quick', label: 'Z pár vět' }, { value: 'manual', label: 'Krok po kroku' }, { value: 'world', label: 'Jiný obor' }]} />
+      <PageHeader icon={PenLine} title="Scénář" subtitle="Popište, co se ve firmě stalo. Aplikace nasimuluje firmu den po dni a vytvoří propojená data, ve kterých ten příběh jde dohledat. Funguje pro síť prodejen i jiný obor (posilovna, e-shop, servis…), obor pozná sama.">
+        <SegmentedControl value={mode} onChange={setMode} data={[{ value: 'quick', label: 'Z pár vět' }, { value: 'manual', label: 'Krok po kroku' }]} />
       </PageHeader>
 
       {mode === 'quick' && <>
-        <Panel icon={Sparkles} title="Co se ve firmě stalo?" subtitle="Napište velikost sítě, období a události. Co neuvedete, doplníme.">
-          <Textarea aria-label="Popis firmy a událostí" autosize minRows={4} placeholder="Popište firmu (kolik prodejen, regionů, za jaké období) a co se v ní stane. Nebo klikněte na jeden z příkladů níže." value={quickText} onChange={(e) => setQuickText(e.currentTarget.value)} disabled={quickPending} />
+        <Panel icon={Sparkles} title="Co se ve firmě stalo?" subtitle="Napište, o jakou firmu jde, jak je velká, za jaké období a co se v ní stane. Co neuvedete, doplníme.">
+          <Textarea aria-label="Popis firmy a událostí" autosize minRows={4} placeholder="Síť prodejen, posilovna, e-shop, autoservis… Popište firmu (velikost, období) a co se v ní stane. Nebo klikněte na jeden z příkladů níže." value={quickText} onChange={(e) => setQuickText(e.currentTarget.value)} disabled={quickPending} />
           <Dictation disabled={quickPending} onText={(text) => setQuickText((before) => joinText(QUICK_EXAMPLES.some((example) => example.text === before) ? '' : before, text))} />
           <div className="row">
             <span className="hint">Vyzkoušejte:</span>
@@ -184,20 +211,37 @@ export default function ScenarioPage() {
             ))}
           </div>
           <div className="row between">
-            <span className="hint">Trvá 10 až 40 sekund podle velikosti firmy. Stejný text se podruhé načte hned.</span>
-            <Button loading={quickPending} disabled={!quickText.trim()} onClick={() => runQuick(quickText)} rightSection={<ArrowRight size={15} />}>Vytvořit data</Button>
+            <span className="hint">Síť prodejen trvá 10 až 40 sekund, jiný obor kolem minuty (AI navrhuje tabulky). Stejný text se podruhé načte hned.</span>
+            <Button loading={quickPending} disabled={!quickText.trim()} onClick={() => runQuick({ text: quickText })} rightSection={<ArrowRight size={15} />}>Vytvořit data</Button>
           </div>
         </Panel>
-        {quickPending && <Loading timer since={quickState?.submittedAt} title="Simuluji firmu a vytvářím dataset" text="Počítá se i svět bez příčin a 13 kontrol konzistence. Můžete mezitím přejít jinam, generování poběží dál." />}
-        {quickState?.status === 'error' && <ErrorNote title="Data se nepodařilo vytvořit" error={quickState.error} onRetry={() => runQuick(quickState.variables ?? quickText)} />}
-        {quickResult && !quickPending && (
+        {quickPending && <Loading timer since={quickState?.submittedAt} title="Simuluji firmu a vytvářím dataset" text="Pozná obor, nasimuluje firmu den po dni a spočítá i svět bez příčin a kontroly konzistence. Můžete mezitím přejít jinam, generování poběží dál." />}
+        {quickState?.status === 'error' && <ErrorNote title="Data se nepodařilo vytvořit" error={quickState.error} onRetry={() => runQuick(quickState.variables ?? { text: quickText })} />}
+        {quickResult?.kind === 'world' && !quickPending && (
+          <Panel title="Data jsou vytvořená" subtitle={`Rozpoznaný obor: ${quickResult.domain}. AI pro něj navrhla vlastní tabulky a vzorce chování.`}>
+            {(quickResult.spec.notes.length > 0 || quickResult.spec.unsupported_parts.length > 0) && (
+              <Note tone={quickResult.spec.unsupported_parts.length ? 'amber' : 'blue'} title="Takhle jsme zadání pochopili:">
+                {quickResult.spec.notes.map((n) => <div key={n}>{n}</div>)}
+                {quickResult.spec.unsupported_parts.length > 0 && <div><b>Vynecháno:</b> {quickResult.spec.unsupported_parts.join(' · ')}</div>}
+              </Note>
+            )}
+            <div className="row">
+              <Tag>{quickResult.spec.tables.length} tabulek</Tag><Tag>{quickResult.spec.days} dní</Tag><Tag>změn: {quickResult.spec.effects.length}</Tag>
+            </div>
+            <div className="row end">
+              <Button variant="default" onClick={() => setMode('manual')}>Upravit datový model</Button>
+              <Button onClick={() => openRun(quickResult.run.run_id, 'data')} rightSection={<ArrowRight size={15} />}>Prohlédnout data</Button>
+            </div>
+          </Panel>
+        )}
+        {quickResult?.kind === 'retail' && !quickPending && (
           <Panel title="Data jsou vytvořená" subtitle="Takhle jsme zadání pochopili:">
             <Interpretation scenario={quickResult.scenario} />
             {quickResult.scenario.interpretation.status !== 'supported' && (
               <Note tone="blue" title="Nejde o síť prodejen?">
                 <div className="row between">
-                  <span>V režimu Jiný obor navrhne AI tabulky a vzorce přímo pro tuhle firmu, nic se nevynechá.</span>
-                  <Button size="compact-sm" variant="default" onClick={() => toWorld(quickResult.scenario.interpretation.source_text)} rightSection={<ArrowRight size={13} />}>Zkusit jako jiný obor</Button>
+                  <span>AI může navrhnout tabulky a vzorce přímo pro tuhle firmu, pak se nic nevynechá.</span>
+                  <Button size="compact-sm" variant="default" onClick={() => runQuick({ text: quickResult.scenario.interpretation.source_text, as: 'world' })} rightSection={<ArrowRight size={13} />}>Navrhnout vlastní datový model</Button>
                 </div>
               </Note>
             )}
@@ -211,9 +255,15 @@ export default function ScenarioPage() {
         )}
       </>}
 
-      {mode === 'world' && <WorldBuilder key={worldText} initialText={worldText} />}
+      {mode === 'manual' && kind === 'world' && <>
+        <div className="row end">
+          <span className="hint">Upravujete datový model jiného oboru z „Z pár vět“.</span>
+          <Button size="compact-xs" variant="subtle" onClick={() => setKind('retail')}>Přepnout na síť prodejen</Button>
+        </div>
+        <WorldBuilder />
+      </>}
 
-      {mode === 'manual' && (
+      {mode === 'manual' && kind === 'retail' && (
         examples.isError ? <ErrorNote title="Vzorové scénáře se nepodařilo načíst" error={examples.error} onRetry={() => void examples.refetch()} />
           : !examples.data || !scenario ? <Loading title="Načítám scénáře" />
           : <>
