@@ -247,3 +247,16 @@ def test_unknown_category_is_reported_not_silently_dropped():
     assert sc.company.categories == ["Nápoje"]
     sc = story._with_setup_unsupported(sc, setup)
     assert sc.interpretation.status == "partial" and any("Elektronika" in p for p in sc.interpretation.unsupported_parts)
+
+
+def test_edit_adds_exactly_one_store_in_the_city():
+    from collections import Counter
+    sc = story.scenario_from_story("Síť 6 prodejen ve 3 regionech. Od března dodavatel nápojů dodává pozdě.")
+    before = Counter(build_baseline(sc).stores["city"])
+    after = Counter(build_baseline(story.edit_scenario("přidej prodejnu v Ostravě", sc)).stores["city"])
+    assert after - before == Counter({"Ostrava": 1}) and not before - after      # +1 v Ostravě, nic neubylo
+
+
+def test_llm_edit_sees_the_real_network():
+    text = story._settings_text(story.Scenario(scenario_id="x"))
+    assert "Jižní Morava (Brno" in text and "dodavatelé (co dodávají)" in text and "sortiment:" in text

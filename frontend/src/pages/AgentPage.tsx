@@ -136,10 +136,18 @@ function CaseStory({ runId }: { runId: string }) {
   const meta = runs.data?.find((item) => item.run_id === runId) ?? run.data.meta
   const name = runLabel(meta, { demoRunId: demo.data?.run_id })
   const story = run.data.scenario.interpretation.source_text.trim()
+  // stejný svět mohl vzniknout i z jiného zadání (cache podle run_id); ukážeme i ta dřívější
+  const earlier = (run.data.interpretations ?? []).map((i) => i.source_text.trim()).filter((text) => text && text !== story)
   return (
     <Panel icon={MessageSquareText} title={name} subtitle="Tenhle příběh vidíte jen vy. Agent dostane pouze data, která z něj vznikla, a musí ho v nich sám najít.">
       {story ? <blockquote className="story-quote">{story}</blockquote>
         : <p className="hint">Tento případ nemá uložený text příběhu (byl sestaven z parametrů).</p>}
+      {earlier.length > 0 && (
+        <div className="stack tight">
+          <span className="hint">Stejný svět vznikl i z dřívějšího zadání (data jsou totožná):</span>
+          {earlier.map((text) => <blockquote className="story-quote" key={text}>{text}</blockquote>)}
+        </div>
+      )}
     </Panel>
   )
 }

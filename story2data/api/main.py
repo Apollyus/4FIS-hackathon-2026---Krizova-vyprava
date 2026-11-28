@@ -303,7 +303,10 @@ def get_run(run_id: str) -> dict:
     meta = with_version(read_json(directory / "meta.json", "Metadata běhu"))   # + data_version, outdated
     scenario = read_json(directory / "scenario.json", "Scénář běhu")
     checks = read_json(directory / "checks.json", "Kontroly běhu")
-    return {"meta": meta, "scenario": scenario, "checks": checks}
+    # stejný svět mohl vzniknout z víc zadání (cache podle run_id): historie, scenario.json má poslední
+    history = directory / "interpretations.json"
+    interpretations = json.loads(history.read_text(encoding="utf-8")) if history.exists() else [scenario.get("interpretation", {})]
+    return {"meta": meta, "scenario": scenario, "checks": checks, "interpretations": interpretations}
 
 
 # ---------- grafy na míru (přednastavené pohledy podle role + graf z textu přes AI) ----------

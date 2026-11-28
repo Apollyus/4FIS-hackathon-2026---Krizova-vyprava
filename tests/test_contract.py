@@ -80,3 +80,9 @@ def test_data_version_keeps_old_runs_and_marks_them(monkeypatch):
     old = with_version({"run_id": old_id})
     assert old["outdated"] is True and old["data_version"] == 1 and old["current_data_version"] == 2
     assert with_version({"run_id": s.run_id(), "data_version": 2})["outdated"] is False
+
+
+def test_scale_does_not_split_one_world_into_two_run_ids():
+    """Měřítko data nemění, takže demo a full jsou stejný svět se stejným run_id."""
+    s = Scenario.load("contracts/examples/supplier_delay.json")
+    assert s.model_copy(update={"scale": "full"}).run_id() == s.run_id() == "supplier_delay-s42-273ce216"

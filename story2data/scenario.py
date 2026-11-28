@@ -151,6 +151,9 @@ class Scenario(BaseModel):
         for key in ("regions", "categories", "suppliers"):
             if payload["company"].get(key) is None:
                 payload["company"].pop(key, None)
+        # měřítko (demo/full) zatím data nemění (nic ho nečte), takže nesmí rozdělit jeden svět na dvě run_id.
+        # Až začne data ovlivňovat, tenhle řádek pryč a zvýšit DATA_VERSION.
+        payload["scale"] = "demo"
         # verze generátoru: jiná verze = jiná data = jiné run_id; starší běh se nepřepíše.
         # Verze 1 se nehashuje, aby běhy vzniklé před zavedením verze měly dál stejné ID.
         from story2data.config import DATA_VERSION

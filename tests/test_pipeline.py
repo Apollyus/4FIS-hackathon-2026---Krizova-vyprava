@@ -90,3 +90,26 @@ def test_list_runs(fake_modules):
     pipeline.run(_scenario())
     runs = pipeline.list_runs()
     assert len(runs) == 1 and runs[0]["scenario_id"] == "supplier_delay"
+
+
+def test_cached_run_remembers_every_story_text(tmp_path, monkeypatch):
+    """Stejný svět z jiného textu: data beze změny, scenario.json má poslední text, historie se neztratí."""
+    import json
+    from story2data import config, pipeline
+    from story2data.scenario import Scenario
+    monkeypatch.setattr(config, "RUNS_DIR", tmp_path)
+    sc = Scenario.load("contracts/examples/no_event.json")
+    run_dir = tmp_path / sc.run_id()
+    run_dir.mkdir()
+    (run_dir / "scenario.json").write_text(sc.model_dump_json(), encoding="utf-8")
+    (run_dir / "checks.json").write_text("[]", encoding="utf-8")
+    (run_dir / "meta.json").write_text(json.dumps({"run_id": sc.run_id(), "timings": {}, "created": "2026-11-28T00:00:00+00:00"}), encoding="utf-8")
+    first = sc.interpretation.source_text
+    again = sc.model_copy(update={"interpretation": sc.interpretation.model_copy(update={"source_text": "Úplně jiná slova, stejný svět."})})
+    assert pipeline.run(again).run_id == sc.run_id()
+    stored = json.loads((run_dir / "scenario.json").read_text(encoding="utf-8"))
+    history = json.loads((run_dir / "interpretations.json").read_text(encoding="utf-8"))
+    assert stored["interpretation"]["source_text"] == "Úplně jiná slova, stejný svět."
+    assert [h["source_text"] for h in history] == [first, "Úplně jiná slova, stejný svět."]
+    pipeline.run(again)                                   # stejný text podruhé: historie se neduplikuje
+    assert len(json.loads((run_dir / "interpretations.json").read_text(encoding="utf-8"))) == 2

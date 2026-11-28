@@ -55,10 +55,35 @@ def _load_cached(run_dir: Path) -> RunResult:
     )
 
 
+def _remember_interpretation(run_dir: Path, scenario: Scenario) -> None:
+    """Stejný svět (run_id) může vzniknout z jiného textu. Data se nemění, ale běh si pamatuje každé zadání:
+    scenario.json nese poslední text, interpretations.json celou historii (nic se neztratí)."""
+    new = scenario.interpretation.model_dump(mode="json")
+    if not new.get("source_text", "").strip():
+        return
+    path = run_dir / "scenario.json"
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    old = stored.get("interpretation") or {}
+    if old.get("source_text", "").strip() == new["source_text"].strip():
+        return
+    history_path = run_dir / "interpretations.json"
+    if history_path.exists():
+        history = json.loads(history_path.read_text(encoding="utf-8"))
+    else:
+        created = json.loads((run_dir / "meta.json").read_text(encoding="utf-8")).get("created")
+        history = [{**old, "at": created}]
+    history.append({**new, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+    for target, obj in ((history_path, history), (path, {**stored, "interpretation": new})):
+        tmp = target.with_suffix(".tmp")
+        _write_json(tmp, obj)
+        tmp.replace(target)                       # atomicky: nikdy rozepsaný soubor
+
+
 def run(scenario: Scenario, force: bool = False) -> RunResult:
     run_id = scenario.run_id()
     run_dir = config.RUNS_DIR / run_id
     if not force and (run_dir / "meta.json").exists():
+        _remember_interpretation(run_dir, scenario)
         return _load_cached(run_dir)
 
     config.RUNS_DIR.mkdir(parents=True, exist_ok=True)
@@ -68,6 +93,7 @@ def run(scenario: Scenario, force: bool = False) -> RunResult:
         if fcntl is not None:
             fcntl.flock(lock, fcntl.LOCK_EX)
         if (run_dir / "meta.json").exists() and not force:   # mezitím ho mohl dopočítat jiný request
+            _remember_interpretation(run_dir, scenario)
             return _load_cached(run_dir)
         return _generate(scenario, run_id, run_dir)
 
