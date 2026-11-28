@@ -1,4 +1,4 @@
-// Verdikt: závěr analýzy z dat nahoře na Vyšetřování (co se stalo, kdy, kde a proč).
+// Verdikt: závěr analýzy z dat nahoře na stránce Průzkum dat (co se stalo, kdy, kde a proč).
 import { Accordion } from '@mantine/core'
 import { Check, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'

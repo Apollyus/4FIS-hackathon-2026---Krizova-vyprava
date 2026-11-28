@@ -1,4 +1,4 @@
-// Vyšetřování – verdikt, tržby se zlomem, důkazy (rozklad, stopy, vlastní grafy) a odhalení pravdy.  Vlastník: David.  Zadání: docs/tasks/03_david_ui.md
+// Průzkum dat – verdikt, tržby se zlomem, důkazy (rozklad, stopy, vlastní grafy) a odhalení pravdy.  Vlastník: David.  Zadání: docs/tasks/03_david_ui.md
 import { SegmentedControl, Tabs } from '@mantine/core'
 import { useQuery } from '@tanstack/react-query'
 import { ChartLine, Footprints, Search, Split } from 'lucide-react'
@@ -44,7 +44,7 @@ export default function InvestigationPage() {
 
   return (
     <>
-      <PageHeader icon={Search} title="Vyšetřování dat" subtitle="Co se ve firmě stalo, kdy a proč. Všechno se počítá jen z dat, která by měl i skutečný analytik.">
+      <PageHeader icon={Search} title="Průzkum dat" subtitle="Co se ve firmě stalo, kdy a proč. Všechno se počítá jen z dat, která by měl i skutečný analytik.">
         <SegmentedControl value={view} onChange={changeView} data={[{ value: 'verdict', label: 'Závěr a důkazy' }, { value: 'custom', label: 'Vlastní pohled' }]} />
       </PageHeader>
 

@@ -47,7 +47,7 @@ export default function AgentRunner({ runId, status, log, hasAnswer }: {
       actions={!running && <Button leftSection={<Play size={14} />} onClick={() => { start.reset(); setAsking(true) }}>{hasAnswer ? 'Spustit znovu' : 'Spustit agenta'}</Button>}>
       {running && (
         <>
-          <div className="row" role="status"><span className="spinner small" aria-hidden /><b className="body-text">Agent vyšetřuje…</b></div>
+          <div className="row" role="status"><span className="spinner small" aria-hidden /><b className="body-text">Agent zkoumá data…</b></div>
           <ol className="agent-steps">
             {log.slice(-VISIBLE_STEPS).map((item, i) => (
               <li key={`${item.ts}-${log.length - i}`}><code>{stepText(item)}</code></li>
