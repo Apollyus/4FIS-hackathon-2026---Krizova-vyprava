@@ -9,6 +9,7 @@ s pevným tvarem nebo jako Generator, ze kterého se losuje vždy stejný tvar (
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date, timedelta
 
 import numpy as np
 
@@ -42,13 +43,15 @@ REORDER_SCALE = (0.10, 3.0)         # meze násobku objednávacího bodu proti b
 
 # ---------- svátky ----------
 # Zákon 223/2016 Sb.: prodejny nad 200 m² mají v tyto dny zavřeno. Část nákupů se přesune na den předem.
+# Když je svátek v pondělí (Velikonoce vždy), den předem je neděle minulého týdne – pak se nákupy dohánějí
+# v úterý. Týden se svátkem tak vždy ztratí jen ~půl dne a sousední týden se nezmění; jinak by týdenní
+# řady měly kolem Velikonoc umělý skok (−14 % / +7 %), který detekce zlomu bere jako začátek změny.
 CLOSED_MIN_M2 = 200
-PRE_HOLIDAY_UPLIFT = 0.5            # kolik z „ztraceného“ svátečního dne se nakoupí den předem
+PRE_HOLIDAY_UPLIFT = 0.5            # kolik z „ztraceného“ svátečního dne se nakoupí den předem (resp. po něm)
 
 
-def _easter_sunday(year: int):
+def _easter_sunday(year: int) -> date:
     """Velikonoční neděle (anonymní gregoriánský algoritmus)."""
-    from datetime import date
     a, b, c = year % 19, year // 100, year % 100
     d, e = b // 4, b % 4
     f = (b + 8) // 25
@@ -62,24 +65,28 @@ def _easter_sunday(year: int):
     return date(year, month, day)
 
 
-def cz_closed_days(year: int) -> set:
+def cz_closed_days(year: int) -> set[date]:
     """Dny, kdy mají velké prodejny v ČR zavřeno: 1. 1., Velikonoční pondělí, 8. 5., 28. 9., 28. 10., 25. a 26. 12."""
-    from datetime import date, timedelta
     return {date(year, 1, 1), _easter_sunday(year) + timedelta(days=1), date(year, 5, 8), date(year, 9, 28),
             date(year, 10, 28), date(year, 12, 25), date(year, 12, 26)}
 
 
-def holiday_traffic(today, size_m2: np.ndarray) -> np.ndarray:
-    """[S] násobič návštěvnosti kvůli svátkům: 0 v zavíracím dni (velké prodejny), víc den před ním."""
-    from datetime import timedelta
-    closed_today = today in cz_closed_days(today.year)
-    tomorrow = today + timedelta(days=1)
-    closed_tomorrow = tomorrow in cz_closed_days(tomorrow.year)
-    big = size_m2 > CLOSED_MIN_M2
+def _is_closed(day: date) -> bool:
+    return day in cz_closed_days(day.year)
+
+
+def holiday_traffic(today: date, size_m2: np.ndarray) -> np.ndarray:
+    """[S] násobič návštěvnosti kvůli svátkům (jen velké prodejny): 0 v zavíracím dni; víc den před ním,
+    nebo den po něm, když je svátek v pondělí (dohnání nákupů zůstane ve stejném týdnu Po–Ne)."""
     mult = np.ones(len(size_m2))
-    if closed_today:
+    big = size_m2 > CLOSED_MIN_M2
+    if _is_closed(today):
         mult[big] = 0.0
-    elif closed_tomorrow:
+        return mult
+    tomorrow, yesterday = today + timedelta(days=1), today - timedelta(days=1)
+    before_holiday = _is_closed(tomorrow) and tomorrow.weekday() != 0
+    after_monday_holiday = _is_closed(yesterday) and yesterday.weekday() == 0
+    if before_holiday or after_monday_holiday:
         mult[big] = 1.0 + PRE_HOLIDAY_UPLIFT
     return mult
 

@@ -58,7 +58,7 @@ Výsledek: **0 FAIL, 57 WARN, 235 INFO.**
 
 | # | Problém | Oprava | Soubor |
 |---|---|---|---|
-| 1 | Prodej ve svátky | Prodejny nad 200 m² mají v zavírací svátky návštěvnost 0. Den předtím je o 50 % víc nákupů (Velikonoce se počítají algoritmem). | `engine/rules.py` (`holiday_traffic`), `engine/simulate.py` |
+| 1 | Prodej ve svátky | Prodejny nad 200 m² mají v zavírací svátky návštěvnost 0. Den předtím je o 50 % víc nákupů; u pondělního svátku (Velikonoce) se nákupy dohánějí v úterý, aby týdenní řady neměly umělý skok. Velikonoce se počítají algoritmem. | `engine/rules.py` (`holiday_traffic`), `engine/simulate.py` |
 | 2 | 100 % nákupů doma | 15 % účtenek s kartou má zákazníka odjinud. NPS je dál jen po skutečném nákupu. | `data/expand.py` (`_assign_customers`) |
 | 3 | Obrat ∝ m², stejná konverze | Každá prodejna má vlastní lokalitu (návštěvnost ×lognormal σ 0,25) a kupní sílu (konverze ×0,8–1,2). Je to nový stream `_K_STORE_CHARACTER`, ostatní skryté parametry se nemění. | `data/baseline.py` |
 | 4 | Rating ≠ včasnost | Šance na zpoždění = 1 − rating (u medium). Easy a hard ji úměrně zmenšují nebo zvětšují. | `engine/rules.py` (`replenish`) |
