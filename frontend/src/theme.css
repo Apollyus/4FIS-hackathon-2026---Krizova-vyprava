@@ -395,7 +395,7 @@ body {
   .spinner { animation-duration: 3s; }
 }
 
-/* ---------- verdikt (Vyšetřování) ---------- */
+/* ---------- verdikt (Průzkum dat) ---------- */
 .verdict {
   border-color: var(--border-strong);
   padding: 20px 22px;

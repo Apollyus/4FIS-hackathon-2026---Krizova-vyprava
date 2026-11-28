@@ -28,7 +28,7 @@ const NAV = [
   { to: '/', label: 'Úvod', icon: House },
   { to: '/scenario', label: 'Scénář', icon: PenLine },
   { to: '/data', label: 'Data', icon: Database },
-  { to: '/investigation', label: 'Vyšetřování dat', icon: Search },
+  { to: '/investigation', label: 'Průzkum dat', icon: Search },
   { to: '/lab', label: 'Lab', icon: FlaskConical },
   { to: '/agent', label: 'Agent', icon: Bot },
   { to: '/settings', label: 'Nastavení', icon: Settings },
@@ -173,7 +173,7 @@ function WorldLimited({ search }: { search: string }) {
   return (
     <Empty icon={Search} title="Pro jiný obor tahle stránka zatím není"
       action={<Link to={{ pathname: '/data', search }}><Button>Prozkoumat data</Button></Link>}>
-      Vybraný případ je z jiného oboru než síť prodejen a má vlastní datový model. Vyšetřování, Lab a Agent zatím umí jen síť prodejen.
+      Vybraný případ je z jiného oboru než síť prodejen a má vlastní datový model. Průzkum dat, Lab a Agent zatím umí jen síť prodejen.
       Na stránce Data jsou tabulky, průběh v čase, vlastní SQL a odhalení skutečné příčiny.
     </Empty>
   )

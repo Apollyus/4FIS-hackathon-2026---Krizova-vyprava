@@ -149,7 +149,7 @@ export default function ScenarioPage() {
   const runQuick = (text: string) => quick.mutate(text, {
     onSuccess: (result) => {
       // formulář převezme výsledek efekt výše, vybraný běh přepne kostra aplikace (useFollowGenerated)
-      // když aplikace pochopila všechno, jde se rovnou vyšetřovat; jinak nejdřív ukážeme, co pochopila
+      // když aplikace pochopila všechno, jde se rovnou na průzkum dat; jinak nejdřív ukážeme, co pochopila
       if (result.scenario.interpretation.status === 'supported') openRun(result.run.run_id, 'investigation')
     },
   })
@@ -205,7 +205,7 @@ export default function ScenarioPage() {
             <div className="row end">
               <Button variant="default" onClick={() => setMode('manual')}>Upravit parametry</Button>
               <Button variant="default" onClick={() => openRun(quickResult.run.run_id, 'data')}>Prohlédnout data</Button>
-              <Button onClick={() => openRun(quickResult.run.run_id, 'investigation')} rightSection={<ArrowRight size={15} />}>Začít vyšetřovat</Button>
+              <Button onClick={() => openRun(quickResult.run.run_id, 'investigation')} rightSection={<ArrowRight size={15} />}>Prozkoumat data</Button>
             </div>
           </Panel>
         )}

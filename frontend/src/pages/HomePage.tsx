@@ -15,7 +15,7 @@ const STEPS: Step[] = [
   { n: '2', icon: Database, title: 'Data', page: 'Data', to: '/data',
     what: 'Simulace odehraje firmu den po dni a vytvoří propojené tabulky: účtenky, zásoby, objednávky, dodávky, stížnosti, faktury. Kontroly ověří, že všechno sedí.',
     proves: 'generovaná data' },
-  { n: '3', icon: Search, title: 'Důkaz', page: 'Vyšetřování dat', to: '/investigation',
+  { n: '3', icon: Search, title: 'Důkaz', page: 'Průzkum dat', to: '/investigation',
     what: 'Analýza dostane jen data, ne příběh, a sama najde, co se stalo, kdy a proč. Nakonec odkryjete pravdu a porovnáte.',
     proves: 'důkaz v datech' },
   { n: '4', icon: FlaskConical, title: 'Změna', page: 'Lab', to: '/lab',

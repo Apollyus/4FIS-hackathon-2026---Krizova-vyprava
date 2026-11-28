@@ -11,7 +11,7 @@ export function useDemo() {
   return useQuery({ queryKey: ['demo'], queryFn: api.demo, staleTime: Infinity })
 }
 
-/** Otevře ukázku (poprvé ji vygeneruje, pak z cache hned) a přejde na Vyšetřování dat. */
+/** Otevře ukázku (poprvé ji vygeneruje, pak z cache hned) a přejde na Průzkum dat. */
 export function useOpenDemo() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -37,7 +37,7 @@ export function OpenDemoButton({ variant = 'filled', label = 'Prohlédnout ukáz
   )
 }
 
-/** Pruh nahoře na Datech / Vyšetřování dat / Labu, když je otevřená ukázka. */
+/** Pruh nahoře na Datech / Průzkumu dat / Labu, když je otevřená ukázka. */
 export function DemoBanner() {
   const { search } = useLocation()   // přechod na Scénář nesmí zahodit vybraný běh
   return (

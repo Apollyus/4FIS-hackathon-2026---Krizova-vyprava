@@ -1,7 +1,7 @@
 // Jediný zdroj českých popisků, které se zobrazují na víc stránkách. Změna tady se propíše všude.
 // (Bez importů: používá ho format.ts, events.ts, names.ts i stránky.)
 
-/** Typ události / příčiny (scénář, vyšetřování, agent, pravda, Lab). */
+/** Typ události / příčiny (scénář, průzkum dat, agent, pravda, Lab). */
 export const EVENT_LABEL: Record<string, string> = {
   supplier_delay: 'Zpoždění dodavatele',
   competitor_price_war: 'Cenová válka konkurence',
