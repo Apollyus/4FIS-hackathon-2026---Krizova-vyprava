@@ -206,3 +206,27 @@ def test_fallback_uses_only_existing_ids():
         assert e.params.get("supplier_id") in (None, *b.suppliers["supplier_id"])
         assert e.params.get("region_id") in (None, *b.regions["region_id"])
     assert sc.scenario_id == "pribeh" and any("ve firmě není" in n for n in sc.interpretation.notes)
+
+
+# ---------------------------------------------------------------- limit structured outputu
+def _union_params(schema: dict) -> int:
+    """Počet parametrů s union typem (["x", "null"] nebo anyOf), rekurzivně jako je počítá Anthropic API."""
+    n = 0
+    for prop in (schema.get("properties") or {}).values():
+        n += isinstance(prop.get("type"), list) or "anyOf" in prop
+        n += _union_params(prop)
+        for sub in [prop.get("items") or {}, *prop.get("anyOf", [])]:
+            n += _union_params(sub) + (_union_params(sub.get("items") or {}) if isinstance(sub, dict) else 0)
+    return n
+
+
+def test_llm_schemas_union_limit():
+    """Anthropic odmítne schéma s víc než 16 union parametry (chyba 400) a příběh pak potichu spadne na
+    heuristiku. Tak se to stalo po přidání chyb v datech do nastavení firmy (17 parametrů)."""
+    from story2data import story
+    from story2data.llm import charts
+    from story2data.world import interpret as world_interpret
+    schemas = {"story._SETUP_SCHEMA": story._SETUP_SCHEMA, "interpreter._OUTPUT_SCHEMA": interpreter._OUTPUT_SCHEMA,
+               "charts._OUTPUT_SCHEMA": charts._OUTPUT_SCHEMA, "world.OUTPUT_SCHEMA": world_interpret.OUTPUT_SCHEMA}
+    counts = {name: _union_params(s) for name, s in schemas.items()}
+    assert all(n <= 16 for n in counts.values()), counts

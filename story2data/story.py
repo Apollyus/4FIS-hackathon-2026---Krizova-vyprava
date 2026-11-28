@@ -16,6 +16,7 @@ uživatel to v UI vidí. Nic se netiše nepřekládá: nepodporované věty jdou
 """
 from __future__ import annotations
 
+import calendar
 import json
 import re
 import unicodedata
@@ -83,7 +84,9 @@ _UNSUPPORTED = ["krad", "kradez", "stavk", "nemoc", "pozar", "povoden", "hacker"
                 "odchod manazer", "propust", "vyhodil",
                 # e-shop a služby, které simulace nemá (vratky, předplatné, doprava, platby)
                 "vrac", "vratk", "reklamac", "predplat", "dopravc", "zasilkovn", "ppl", "doruc", "kuryr",
-                "zrusen", "storn", "platb", "platebn"]
+                "zrusen", "storn", "platb", "platebn",
+                # zavřené prodejny simulace neumí (posun poptávky má mez −90 %)
+                "zavreno", "zavrene"]
 # věty, které popisují firmu, období nebo chyby v datech – nejsou to události ani „nepodporované“
 _SETUP_STEMS = ["firma", "firm", "sit ", "retez", "e-shop", "eshop", "obchod", "prodej", "poboc", "region",
                 "zakazn", "produkt", "polozek", "sortiment", "dodavatel", "kategori", "obdobi", "data za",
@@ -129,9 +132,12 @@ _SETUP_SCHEMA = {
     "properties": {
         **{k: {"type": ["integer", "null"]} for k in
            ("n_regions", "n_stores", "n_suppliers", "n_categories", "n_products", "n_customers", "period_days", "seed")},
-        "company_name": {"type": ["string", "null"]},
-        "period_start": {"type": ["string", "null"], "description": "YYYY-MM-DD"},
-        "difficulty": {"anyOf": [{"type": "string", "enum": ["easy", "medium", "hard"]}, {"type": "null"}]},
+        # texty bez null: "" = text neuvádí (_from_llm převede na None). Anthropic structured output
+        # povoluje nejvýš 16 parametrů s union typem (["x", "null"] nebo anyOf); nad limitem vrátí 400
+        # a příběh by potichu spadl na heuristiku. Hlídá tests/test_llm.py::test_llm_schemas_union_limit.
+        "company_name": {"type": "string"},
+        "period_start": {"type": "string", "description": "YYYY-MM-DD, nebo \"\""},
+        "difficulty": {"type": "string", "enum": ["", "easy", "medium", "hard"]},
         # kontext firmy z příběhu (None = text ho neuvádí, doplní se výchozí číselníky)
         "regions": {"anyOf": [{"type": "array", "items": {
             "type": "object",
@@ -157,7 +163,8 @@ _SETUP_SYSTEM = """\
 Z českého popisu firmy (síť prodejen, e-shop, jakýkoli obchod) vytáhni JEN nastavení simulace
 (velikost firmy, období, obtížnost, chyby v datech). Události příběhu (zpoždění, cenová válka, kampaň, sezóna,
 Black Friday, slevy…) IGNORUJ – zpracuje je jiný krok.
-V notes o událostech NIC nepiš (ani že je ignoruješ). Co v textu není, nastav na null (doplní se výchozí hodnoty). Nevymýšlej čísla.
+V notes o událostech NIC nepiš (ani že je ignoruješ). Co v textu není, nastav na null, u company_name,
+period_start a difficulty na prázdný řetězec "" (doplní se výchozí hodnoty). Nevymýšlej čísla.
 Simulace je síť prodejen: e-shop = 1 výdejní místo na region; když text regiony ani prodejny neuvádí,
 nastav e-shopu n_regions = 4 a n_stores = 4.
 - Období musí pokrýt všechny termíny, které text zmiňuje (měsíce, svátky, Black Friday, Vánoce, konkrétní data):
@@ -165,8 +172,8 @@ nastav e-shopu n_regions = 4 a n_stores = 4.
 Přibližná čísla („~2 000“, „asi 40“) ber jako přesná.
 - n_regions 1–8, n_stores 2–60, n_suppliers 2–30, n_categories 3–20, n_products 20–1000, n_customers 100–200000
 - period_start = začátek sledovaného období (např. „data za rok 2025“ -> 2025-01-01). NE začátek události.
-- period_days 28–730 („půl roku“ = 182, „rok“ = 365)
-- difficulty: easy („jednoduché“, „pro začátečníky“), hard („těžké“, „zákeřné“), jinak null
+- period_days 28–730 („půl roku“ = 182, „rok“ = 365; konkrétní kalendářní rok = jeho počet dní, „rok 2024“ = 366)
+- difficulty: easy („jednoduché“, „pro začátečníky“), hard („těžké“, „zákeřné“), jinak ""
 - regions: jen když text jmenuje místa. Jeden záznam na region: name = název regionu (když text region
   nejmenuje, použij region z číselníku níže, kam město patří, např. Brno -> „Jižní Morava“; neznámé město
   = samo sobě regionem), store_cities = město každé prodejny, kterou text v regionu výslovně uvádí
@@ -186,6 +193,14 @@ Přibližná čísla („~2 000“, „asi 40“) ber jako přesná.
 
 Číselník regionů (region: města): {regions}
 Katalog kategorií: {categories}"""
+
+
+_EMPTY_IS_NONE = ("company_name", "period_start", "difficulty")
+
+
+def _from_llm(setup: dict) -> dict:
+    """Odpověď LLM -> stejný tvar jako z heuristiky: "" u textových polí = text neuvádí = None."""
+    return {**setup, **{k: None for k in _EMPTY_IS_NONE if setup.get(k) == ""}}
 
 
 def _setup_system() -> str:
@@ -267,6 +282,8 @@ def _setup_heuristic(text: str) -> dict:
         out["period_days"] = n
     if y := _num(r"\b(20[1-3]\d)\b", t_setup):          # rok, ne „~2 000 zákazníků“
         out["period_start"] = f"{y}-01-01"
+        if out["period_days"] == 365 and calendar.isleap(y):   # „data za rok 2024“ = celý rok i s 31. 12.
+            out["period_days"] = 366
     # text mluví o konkrétních dnech/měsících napříč rokem (Black Friday, léto, Vánoce) -> celý rok dat
     months = {m for stem, m in _MONTHS if re.search(r"\b" + stem, t_all)}
     if out["period_days"] is None and (len(months) >= 2 or _has(t_all, ["black friday", "vanoc", "cyber monday"])
@@ -532,8 +549,13 @@ def _demand_change(t: str) -> float:
     elif _has(t, ["dvojnasob"]):
         v = 100.0
     else:
-        pct = _num(r"(\d+)\s*(?:%|procent)", t) or 20
-        down = _has(t, ["mene", "slabsi", "pokles", "propad", "nizsi", "ubyl", "klesl", "klesa"])
+        m = re.search(r"(\d+)\s*(?:%|procent)", t)
+        pct = int(m.group(1)) if m else 20
+        # směr podle slov u čísla, ne v celé větě: „o 15 % nad průměrem, v lednu jsou slabší“ = +15
+        near = t[max(0, m.start() - 30):m.end() + 30] if m else t
+        down_words = ["mene", "slabsi", "pokles", "propad", "nizsi", "ubyl", "klesl", "klesa", "pod prumer", "pod obvykl"]
+        up_words = ["vic", "vice", "nad", "vyssi", "silnejsi", "narust", "rust", "stoup", "vzrost"]
+        down = _has(near, down_words) and not _has(near, up_words) if m else _has(t, down_words)
         v = -pct if down else pct
     return float(min(hi, max(lo, v)))
 
@@ -546,6 +568,20 @@ def _category_for(t: str, baseline: Baseline) -> str | None:
         if _has(t, _CAT_SYNONYMS.get(_norm(cname), [_norm(cname)[:5]])):
             return cid
     return None
+
+
+def _setup_numbers(sc: Scenario) -> set[str]:
+    """Čísla, která nastavení firmy z textu převzalo (počty, rok, délka období, seed, chyby v datech).
+    Číslo ve větě o firmě mimo tuto množinu = údaj, který simulace nastavit neumí."""
+    c, days = sc.company, sc.period.days
+    nums = {c.n_regions, c.n_stores, c.n_suppliers, c.n_categories, c.n_products, c.n_customers, sc.seed,
+            sc.period.start.year, days, round(days / 30.4), days // 7, days // 365}
+    for r in c.regions or []:                                # „2 prodejny v Brně“
+        nums.add(len(r.store_cities))
+        nums.update(r.store_cities.count(city) for city in r.store_cities)
+    if sc.data_issues:
+        nums.update(int(v) for v in sc.data_issues.model_dump().values())
+    return {str(n) for n in nums if n is not None}
 
 
 def _events_heuristic(text: str, sc: Scenario, baseline: Baseline) -> Scenario:
@@ -565,6 +601,9 @@ def _events_heuristic(text: str, sc: Scenario, baseline: Baseline) -> Scenario:
         if not kinds:
             if not _has(t, _SETUP_STEMS) and not _has(t, _KW["none"]):
                 unsupported.append(sent)                     # nic nepoznáno – říct to, ne mlčet
+            elif set(re.findall(r"\d+", t)) - _setup_numbers(sc):
+                # věta o firmě s číslem, které nastavení nepoužilo („průměrný nákup 384 Kč“) – nahlásit
+                unsupported.append(sent)
             continue
         # "zlevnění konkurence" vyhrává nad "dodavatel" jen když není řeč o zpoždění
         if "supplier_delay" in kinds and "competitor_price_war" in kinds and not _has(t, ["zpozd", "pozde", "nedoraz", "nestih"]):
@@ -610,7 +649,9 @@ def _events_heuristic(text: str, sc: Scenario, baseline: Baseline) -> Scenario:
                 ev["params"] = {"change_pct": _demand_change(t), "region_id": _region_for(t, baseline),
                                 "category_id": _category_for(t, baseline)}
                 ev["ramp_days"] = 0 if window else ramp
-                seasonal = _has(t, ["sezon", "leto", "lete", "letn", "zim", "kazdy rok", "pravideln", "vikend"])
+                # běžný vzorec firmy (sezóna, „v prosinci nad průměrem“) = kulisa, ne mimořádná příčina
+                seasonal = _has(t, ["sezon", "leto", "lete", "letn", "zim", "kazdy rok", "pravideln", "vikend",
+                                    "prumer", "obvykl", "bezne", "typick"])
                 ev["role"] = "background" if seasonal else "cause"
                 if duration is None and _has(t, ["black friday", "cyber monday"]):
                     ev["duration_days"] = 1
@@ -651,7 +692,7 @@ def scenario_from_story(text: str, base: Scenario | None = None) -> Scenario:
     # nový text = nový příběh: ID vzoru, ze kterého formulář vyšel, by běh mylně pojmenovalo („Zpoždění dodavatele“)
     base = (base or Scenario(scenario_id="pribeh")).model_copy(update={"scenario_id": "pribeh"})
     try:
-        setup = complete_json(_setup_system(), f"Popis:\n{text.strip()}", _SETUP_SCHEMA)
+        setup = _from_llm(complete_json(_setup_system(), f"Popis:\n{text.strip()}", _SETUP_SCHEMA))
         llm_ok = True
     except LLMUnavailable:
         setup, llm_ok = _setup_heuristic(text), False
@@ -703,7 +744,8 @@ def generate(text: str, base: Scenario | None = None, force: bool = False) -> tu
 
 _EDIT_SETUP_SYSTEM = """\
 Upravuješ nastavení simulace maloobchodní sítě podle pokynu uživatele. Dostaneš současné nastavení a pokyn.
-Vrať JEN hodnoty, které pokyn mění. Všechno, co pokyn nezmiňuje, nastav na null (zůstane beze změny).
+Vrať JEN hodnoty, které pokyn mění. Všechno, co pokyn nezmiňuje, nastav na null, u company_name, period_start
+a difficulty na prázdný řetězec "" (zůstane beze změny).
 Pokyny k událostem (dodavatel, konkurence, kampaň, zpoždění, zlevnění…) IGNORUJ – zpracuje je jiný krok.
 Relativní pokyny přepočítej ze současné hodnoty („dvakrát víc prodejen“, „o 2 regiony víc“, „o měsíc delší“).
 - n_regions 1–8, n_stores 2–60, n_suppliers 2–30, n_categories 3–20, n_products 20–1000, n_customers 100–200000
@@ -901,8 +943,9 @@ def edit_scenario(instruction: str, current: Scenario) -> Scenario:
 
     instruction = instruction.strip()
     try:
-        setup = complete_json(_edit_setup_system(),
-                              f"Současné nastavení: {_settings_text(current)}\n\nPokyn:\n{instruction}", _SETUP_SCHEMA)
+        setup = _from_llm(complete_json(_edit_setup_system(),
+                                        f"Současné nastavení: {_settings_text(current)}\n\nPokyn:\n{instruction}",
+                                        _SETUP_SCHEMA))
     except LLMUnavailable:
         return _edit_heuristic(instruction, current)
     sc = _with_setup(setup, current)
