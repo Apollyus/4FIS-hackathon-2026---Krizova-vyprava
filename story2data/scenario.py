@@ -13,8 +13,11 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field, model_validator
 
 # Katalog podporovaných mechanik. Co tu není, interpreter NESMÍ předstírat.
-EventType = Literal["supplier_delay", "competitor_price_war", "marketing_campaign"]
-SUPPORTED_EVENT_TYPES: tuple[str, ...] = ("supplier_delay", "competitor_price_war", "marketing_campaign")
+# Tři pojmenované příběhové mechaniky + dvě obecné (demand_shift, price_change), ze kterých jde
+# poskládat většinu „co se v datech stalo“: sezónnost, Black Friday, svátky, počasí, výprodej, zdražení…
+EventType = Literal["supplier_delay", "competitor_price_war", "marketing_campaign", "demand_shift", "price_change"]
+SUPPORTED_EVENT_TYPES: tuple[str, ...] = ("supplier_delay", "competitor_price_war", "marketing_campaign",
+                                          "demand_shift", "price_change")
 
 # Povinné parametry každé mechaniky (validuje se níže).
 EVENT_PARAMS: dict[str, dict[str, type]] = {
@@ -24,6 +27,22 @@ EVENT_PARAMS: dict[str, dict[str, type]] = {
     "competitor_price_war": {"region_id": str, "price_cut_pct": (int, float)},
     # marketingová kampaň (typicky falešná stopa): krátkodobě zvedne návštěvnost
     "marketing_campaign": {"traffic_uplift_pct": (int, float)},  # region_id volitelně (None = celá síť)
+    # obecný posun poptávky o change_pct % (−90 až +900): sezónnost, Black Friday, svátky, počasí…
+    # bez category_id mění návštěvnost, s category_id jen chuť koupit v té kategorii
+    "demand_shift": {"change_pct": (int, float)},             # region_id, category_id volitelně (None = vše)
+    # změna NAŠÍ ceny o change_pct % (−70 až +100; sleva < 0, zdražení > 0); poptávka reaguje podle
+    # cenové citlivosti kategorie. Cena se mění skokem (náběh se ignoruje), v datech tabulka price_changes.
+    "price_change": {"change_pct": (int, float)},             # region_id, category_id volitelně (None = vše)
+}
+# Volitelné parametry (None = celá síť / všechny kategorie)
+EVENT_OPTIONAL_PARAMS: dict[str, tuple[str, ...]] = {
+    "supplier_delay": (), "competitor_price_war": (), "marketing_campaign": ("region_id",),
+    "demand_shift": ("region_id", "category_id"), "price_change": ("region_id", "category_id"),
+}
+# Meze síly (interpreter a heuristika ořezávají do nich)
+EVENT_BOUNDS: dict[str, tuple[float, float]] = {
+    "max_delay_days": (1, 10), "price_cut_pct": (3, 30), "traffic_uplift_pct": (2, 25),
+    "demand_shift.change_pct": (-90, 900), "price_change.change_pct": (-70, 100),
 }
 
 Scale = Literal["demo", "full"]
@@ -82,7 +101,9 @@ class Company(BaseModel):
 class Event(BaseModel):
     event_id: str                                   # "E1", "E2", ...
     type: EventType
-    role: Literal["cause", "decoy"] = "cause"       # decoy = falešná stopa; kontrafaktuál odstraňuje jen "cause"
+    # cause = skutečná příčina; decoy = falešná stopa; background = kulisa (sezónnost, běžné svátky),
+    # se kterou se počítá, ale nic nevysvětluje. Kontrafaktuál odstraňuje jen "cause".
+    role: Literal["cause", "decoy", "background"] = "cause"
     start_day: int = Field(ge=0)
     ramp_days: int = Field(0, ge=0)                 # lineární náběh intenzity 0 -> 1
     duration_days: Optional[int] = Field(None, ge=1)  # None = trvá do konce období
@@ -108,6 +129,17 @@ class Event(BaseModel):
         return min(1.0, (day - self.start_day + 1) / self.ramp_days)
 
 
+class DataIssues(BaseModel):
+    """Záměrné chyby v exportovaných datech (na úlohy typu „vyčisti data“). Simulaci nemění –
+    aplikují se až na hotový dataset (data/quality.py). Procenta = podíl řádků dotčené tabulky."""
+    duplicate_customers_pct: float = Field(0, ge=0, le=20)   # kopie zákazníka s novým ID
+    missing_values_pct: float = Field(0, ge=0, le=30)        # prázdné popisné sloupce (město, segment…)
+    typos_pct: float = Field(0, ge=0, le=30)                 # překlepy v textech (názvy, města)
+
+    def any(self) -> bool:
+        return bool(self.duplicate_customers_pct or self.missing_values_pct or self.typos_pct)
+
+
 class Interpretation(BaseModel):
     """Vyplňuje LLM interpreter. UI musí status ukázat uživateli."""
     status: Literal["supported", "partial", "unsupported"] = "supported"
@@ -124,6 +156,7 @@ class Scenario(BaseModel):
     difficulty: Difficulty = "medium"
     company: Company = Field(default_factory=Company)
     events: list[Event] = Field(default_factory=list)
+    data_issues: Optional[DataIssues] = None        # None = čistá data
     interpretation: Interpretation = Field(default_factory=Interpretation)
 
     @model_validator(mode="after")
@@ -159,6 +192,8 @@ class Scenario(BaseModel):
         from story2data.config import DATA_VERSION
         if DATA_VERSION != 1:
             payload["data_version"] = DATA_VERSION
+        if not payload.get("data_issues"):          # starší scénáře bez pole = stejný hash jako dřív
+            payload.pop("data_issues", None)
         raw = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()
         return hashlib.sha256(raw).hexdigest()[:8]
 

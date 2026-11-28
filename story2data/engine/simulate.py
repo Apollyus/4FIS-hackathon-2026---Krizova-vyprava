@@ -44,11 +44,11 @@ class _DriverLog:
         ):
             for i in np.nonzero(~np.isclose(values, neutral))[0]:
                 self.rows.append((day, entity_type, ids[i], driver, float(values[i])))
-        if (d.propensity_mult != 1.0).any():
-            by_cat = ((d.propensity_mult - 1.0) @ self.category_mean).ravel() + 1.0
-            for i in np.nonzero(~np.isclose(by_cat, 1.0))[0]:
-                self.rows.append((day, "store_category", self.store_cat[i], "propensity_mult",
-                                  float(by_cat[i])))
+        for driver, values in (("propensity_mult", d.propensity_mult), ("price_mult", d.price_mult)):
+            if (values != 1.0).any():
+                by_cat = ((values - 1.0) @ self.category_mean).ravel() + 1.0
+                for i in np.nonzero(~np.isclose(by_cat, 1.0))[0]:
+                    self.rows.append((day, "store_category", self.store_cat[i], driver, float(by_cat[i])))
 
     def frame(self) -> pd.DataFrame:
         return pd.DataFrame(self.rows, columns=["day", "entity_type", "entity_id", "driver", "value"])
@@ -106,6 +106,7 @@ def simulate(scenario: Scenario, baseline: Baseline) -> SimResult:
     out = {name: np.zeros(shape, dtype=np.int64)
            for name in ("demand", "sold", "lost", "substituted_in", "stock_open", "received", "stock_close")}
     visitors_all = np.zeros((n_days, n_s), dtype=np.int64)
+    price_all = np.empty(shape)                 # skutečná prodejní cena (ceník × price_mult), na haléře
     competitor_all = np.zeros((n_days, n_r, n_c))
     order_parts: list[tuple[np.ndarray, ...]] = []
     complaint_parts: list[tuple[np.ndarray, ...]] = []      # (day, store, product | -1, reason, count)
@@ -160,6 +161,7 @@ def simulate(scenario: Scenario, baseline: Baseline) -> SimResult:
         competitor_all[d] = rules.competitor_prices(drivers, noise["competitor"],
                                                     rng.gen(seed, "competitor", d))
         visitors_all[d] = visitors
+        price_all[d] = price[None, :] if (drivers.price_mult == 1.0).all() else np.round(price[None, :] * drivers.price_mult, 2)
         for name, values in (("demand", wanted), ("sold", sold), ("lost", lost),
                              ("substituted_in", substituted_in), ("stock_open", stock_open),
                              ("received", received), ("stock_close", stock)):
@@ -168,7 +170,7 @@ def simulate(scenario: Scenario, baseline: Baseline) -> SimResult:
     t_loop = time.perf_counter()
     days = np.arange(n_days)
 
-    unit_price = np.tile(price, n_days * n_s)
+    unit_price = price_all.ravel()
     sold_flat = out["sold"].ravel()
     store_product_daily = pd.DataFrame({
         "day": np.repeat(days, n_s * n_p),

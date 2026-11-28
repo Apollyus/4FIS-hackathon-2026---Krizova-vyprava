@@ -4,7 +4,7 @@ import { Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import type { BaselineSummary, Scenario, ScenarioEvent } from '../api/types.ts'
 import { longDate } from '../format.ts'
-import { EVENT_KINDS, dayToDate, dateToDay, entityLabel, isValidDate } from '../events.ts'
+import { EVENT_KINDS, ROLE_LABEL, dayToDate, dateToDay, entityLabel, isValidDate, strengthLabel } from '../events.ts'
 import { Tag } from './ui.tsx'
 
 const ALL = '__all__'
@@ -22,12 +22,12 @@ export function Timeline({ scenario, baseline }: { scenario: Scenario; baseline?
           return [
             <span key={`${event.event_id}-name`}>{label}</span>,
             <div className="timeline-track" key={`${event.event_id}-track`} role="img" aria-label={`${label}: ${range}`} title={range}>
-              <div className={`timeline-bar ${event.role === 'decoy' ? 'decoy' : ''}`} style={{ left: `${left}%`, width: `${Math.max(1.5, (end / days) * 100 - left)}%` }} />
+              <div className={`timeline-bar ${event.role === 'cause' ? '' : event.role}`} style={{ left: `${left}%`, width: `${Math.max(1.5, (end / days) * 100 - left)}%` }} />
             </div>,
           ]
         })}
       </div>
-      <div className="row between hint"><span>{longDate(start)}</span><span>modrá = skutečná příčina, šedá = falešná stopa</span><span>{longDate(dayToDate(scenario, days - 1))}</span></div>
+      <div className="row between hint"><span>{longDate(start)}</span><span>modrá = skutečná příčina, šedá = falešná stopa, světlá = kulisa</span><span>{longDate(dayToDate(scenario, days - 1))}</span></div>
     </div>
   )
 }
@@ -42,9 +42,12 @@ export default function EventEditor({ event, scenario, baseline, onChange, onRem
   const value = Number(event.params[kind.param] ?? kind.initial)
   const entities = event.type === 'supplier_delay'
     ? baseline?.suppliers.map((x) => ({ value: x.supplier_id, label: `${x.name} (${x.supplier_id})` }))
-    : [...(event.type === 'marketing_campaign' ? [{ value: ALL, label: 'Celá síť' }] : []),
+    : [...(kind.wholeNetwork ? [{ value: ALL, label: 'Celá síť' }] : []),
       ...(baseline?.regions.map((x) => ({ value: x.region_id, label: `${x.name} (${x.region_id})` })) ?? [])]
-  const entity = event.params[kind.entity] == null && event.type === 'marketing_campaign' ? ALL : String(event.params[kind.entity] ?? '')
+  const entity = event.params[kind.entity] == null && kind.wholeNetwork ? ALL : String(event.params[kind.entity] ?? '')
+  const categories = [{ value: ALL, label: 'Všechny kategorie' },
+    ...(baseline?.categories.map((x) => ({ value: x.category_id, label: `${x.name} (${x.category_id})` })) ?? [])]
+  const category = event.params.category_id == null ? ALL : String(event.params.category_id)
 
   const end = event.duration_days ? Math.min(scenario.period.days, event.start_day + event.duration_days) - 1 : scenario.period.days - 1
   const Icon = kind.icon
@@ -55,9 +58,9 @@ export default function EventEditor({ event, scenario, baseline, onChange, onRem
         <div className="row between">
           <div>
             <div className="event-title">{kind.label}: {entityLabel(event, baseline)}</div>
-            <div className="hint">{value} {kind.unit}, od {longDate(dayToDate(scenario, event.start_day))} do {event.duration_days ? longDate(dayToDate(scenario, end)) : 'konce období'}</div>
+            <div className="hint">{strengthLabel(event)}, od {longDate(dayToDate(scenario, event.start_day))} do {event.duration_days ? longDate(dayToDate(scenario, end)) : 'konce období'}</div>
           </div>
-          <Tag tone={event.role === 'cause' ? 'accent' : 'neutral'}>{event.role === 'cause' ? 'skutečná příčina' : 'falešná stopa'}</Tag>
+          <Tag tone={event.role === 'cause' ? 'accent' : 'neutral'}>{ROLE_LABEL[event.role]}</Tag>
         </div>
       </Accordion.Control>
       <Accordion.Panel>
@@ -68,6 +71,10 @@ export default function EventEditor({ event, scenario, baseline, onChange, onRem
           onChange={(type) => type && onChange({ ...event, type: type as ScenarioEvent['type'], params: { ...EVENT_KINDS[type as ScenarioEvent['type']].defaults } })} />
         <Select label={kind.entityName} data={entities ?? []} value={entity} allowDeselect={false} placeholder="Načítám…"
           onChange={(v) => v && onChange({ ...event, params: { ...event.params, [kind.entity]: v === ALL ? null : v } })} />
+        {kind.category && (
+          <Select label="Kategorie" data={categories} value={category} allowDeselect={false}
+            onChange={(v) => v && onChange({ ...event, params: { ...event.params, category_id: v === ALL ? null : v } })} />
+        )}
         <TextInput label="Začátek" type="date" value={dateDraft ?? dayToDate(scenario, event.start_day)}
           error={dateDraft !== null && !isValidDate(dateDraft) ? 'Zadejte platné datum' : undefined}
           onChange={(e) => {
@@ -83,12 +90,13 @@ export default function EventEditor({ event, scenario, baseline, onChange, onRem
         <div className="stack tight">
           <span className="field-label">Role v příběhu</span>
           <SegmentedControl size="xs" value={event.role} onChange={(role) => onChange({ ...event, role: role as ScenarioEvent['role'] })}
-            data={[{ value: 'cause', label: 'Skutečná příčina' }, { value: 'decoy', label: 'Falešná stopa' }]} />
+            data={[{ value: 'cause', label: 'Skutečná příčina' }, { value: 'decoy', label: 'Falešná stopa' }, { value: 'background', label: 'Kulisa' }]} />
         </div>
       </div>
       <div className="stack tight">
-        <div className="row between"><span className="field-label">{kind.strength}</span><b className="body-text">{value} {kind.unit}</b></div>
-        <Slider aria-label={kind.strength} min={0} max={Math.max(kind.max, value)} value={value} label={(v) => `${v} ${kind.unit}`}
+        <div className="row between"><span className="field-label">{kind.strength}</span><b className="body-text">{strengthLabel(event)}</b></div>
+        {kind.hint && <span className="hint">{kind.hint}</span>}
+        <Slider aria-label={kind.strength} min={Math.min(kind.min, value)} max={Math.max(kind.max, value)} value={value} label={(v) => `${kind.signed && v > 0 ? '+' : ''}${v} ${kind.unit}`}
           onChange={(v) => onChange({ ...event, params: { ...event.params, [kind.param]: v } })} />
       </div>
       <div className="row end">

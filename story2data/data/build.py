@@ -56,6 +56,27 @@ def _marketing_campaigns(scenario: Scenario, baseline: Baseline) -> pd.DataFrame
     return pd.DataFrame(rows, columns=cols)
 
 
+def _price_changes(scenario: Scenario, baseline: Baseline) -> pd.DataFrame:
+    """Jeden řádek za každý event typu price_change – firma o svých slevách a zdraženích ví."""
+    region_name = dict(zip(baseline.regions["region_id"], baseline.regions["name"]))
+    cat_name = dict(zip(baseline.categories["category_id"], baseline.categories["name"]))
+    last_day = scenario.period.days - 1
+    rows = []
+    for i, e in enumerate(sorted((e for e in scenario.events if e.type == "price_change"), key=lambda e: e.event_id)):
+        pct = float(e.params["change_pct"])
+        end = last_day if e.duration_days is None else min(e.start_day + e.duration_days - 1, last_day)
+        what = cat_name.get(e.params.get("category_id"), "celý sortiment")
+        where = region_name.get(e.params.get("region_id"), "celá síť")
+        rows.append({
+            "price_change_id": f"PC{i + 1:04d}",
+            "name": f"{'Sleva' if pct < 0 else 'Zdražení'} {abs(pct):g} % – {what}, {where}",
+            "region_id": e.params.get("region_id"), "category_id": e.params.get("category_id"),
+            "start_date": scenario.period.day_to_date(e.start_day), "end_date": scenario.period.day_to_date(end),
+            "change_pct": pct,
+        })
+    return pd.DataFrame(rows, columns=list(schema.TABLES["price_changes"]["columns"]))
+
+
 def build_dataset(scenario: Scenario, baseline: Baseline, sim: SimResult) -> Dataset:
     """Všechny tabulky z schema.TABLES (MUST povinně, SHOULD pokud hotové).
     Převod day -> date (scenario.period.day_to_date). Sloupce přesně dle schématu.
@@ -87,6 +108,10 @@ def build_dataset(scenario: Scenario, baseline: Baseline, sim: SimResult) -> Dat
         check_date=to_dates(scenario, cp["day"]), competitor_price_index=cp["competitor_price_index"].round(3)))
 
     t["marketing_campaigns"] = _marketing_campaigns(scenario, baseline)
+    t["price_changes"] = _price_changes(scenario, baseline)
     t["supplier_invoices"] = build_supplier_invoices(scenario, baseline, sim)
     t["nps_surveys"] = build_nps_surveys(scenario, baseline, sim, t["transactions"])
+    if scenario.data_issues and scenario.data_issues.any():
+        from story2data.data.quality import apply_data_issues
+        t = apply_data_issues(t, scenario)
     return Dataset(tables=t)

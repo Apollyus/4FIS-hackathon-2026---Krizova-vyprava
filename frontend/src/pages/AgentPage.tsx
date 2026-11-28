@@ -42,7 +42,7 @@ function AgentAnswer({ answer, name }: { answer: Answer; name: (id: string) => s
     ['Příčina', `${causeLabel(answer.primary_cause?.type ?? 'none')}${answer.primary_cause?.entity ? `: ${label(answer.primary_cause.entity)}` : ''}`],
     ['Začátek', answer.start_date ? longDate(answer.start_date) : 'neuveden'],
     ['Zasaženo', affected.length ? affected.map(label).join(', ') : 'neuvedeno'],
-    ['Odhad dopadu', answer.impact_estimate_pct != null ? impactText(answer.impact_estimate_pct) : 'neuveden'],
+    ['Odhadovaná ztráta tržeb', answer.impact_estimate_pct != null ? impactText(answer.impact_estimate_pct) : 'neuveden'],
     ['Jistota agenta', answer.confidence != null ? `${pct(answer.confidence * 100)} %` : 'neuvedena'],
   ]
   return (

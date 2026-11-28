@@ -6,6 +6,8 @@ export const EVENT_LABEL: Record<string, string> = {
   supplier_delay: 'Zpoždění dodavatele',
   competitor_price_war: 'Cenová válka konkurence',
   marketing_campaign: 'Reklamní kampaň',
+  demand_shift: 'Posun poptávky',
+  price_change: 'Změna naší ceny',
   none: 'Nic mimořádného',
   other: 'Jiná příčina',
 }

@@ -42,7 +42,7 @@ export default function Truth({ runId, finding, names }: { runId: string; findin
 
   const events = truth.data.events as TruthEvent[]
   const causes = events.filter((event) => event.role === 'cause')
-  const decoys = events.filter((event) => event.role !== 'cause')
+  const decoys = events.filter((event) => event.role === 'decoy')
   const confident = finding.hypotheses.filter((h, i) => h.cause !== 'none' && (i === 0 || h.score >= 0.8))
   const weeks = fullWeeks(counterfactual.data).map((row) => ({
     ...row, band: [Math.min(row.revenue_actual, row.revenue_cf), Math.max(row.revenue_actual, row.revenue_cf)],

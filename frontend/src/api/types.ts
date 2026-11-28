@@ -1,11 +1,12 @@
 // TypeScript zrcadlo kontraktu (docs/CONTRACT.md §7). Měnit jen spolu s backendem (story2data/api/main.py).
 
-export type EventType = 'supplier_delay' | 'competitor_price_war' | 'marketing_campaign'
+export type EventType = 'supplier_delay' | 'competitor_price_war' | 'marketing_campaign' | 'demand_shift' | 'price_change'
+export type EventRole = 'cause' | 'decoy' | 'background'
 
 export interface ScenarioEvent {
   event_id: string
   type: EventType
-  role: 'cause' | 'decoy'
+  role: EventRole
   start_day: number
   ramp_days: number
   duration_days: number | null
@@ -32,6 +33,8 @@ export interface Scenario {
     suppliers?: { name: string; categories: string[] }[] | null
   }
   events: ScenarioEvent[]
+  /** záměrné chyby v exportovaných datech; null/chybí = čistá data */
+  data_issues?: { duplicate_customers_pct: number; missing_values_pct: number; typos_pct: number } | null
   interpretation: {
     status: 'supported' | 'partial' | 'unsupported'
     source_text: string

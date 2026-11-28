@@ -28,7 +28,7 @@ _EVENT_DATES = [
     ("store_visits_daily", "date"), ("inventory_daily", "date"), ("purchase_orders", "order_date"),
     ("deliveries", "delivered_date"), ("transactions", "date"), ("complaints", "date"),
     ("competitor_price_checks", "check_date"), ("marketing_campaigns", "start_date"),
-    ("marketing_campaigns", "end_date"), ("supplier_invoices", "invoice_date"), ("nps_surveys", "date"),
+    ("marketing_campaigns", "end_date"), ("price_changes", "start_date"), ("price_changes", "end_date"), ("supplier_invoices", "invoice_date"), ("nps_surveys", "date"),
 ]
 
 
@@ -150,13 +150,22 @@ def check_receipts(conn) -> CheckResult:
 
 
 def check_prices(conn) -> CheckResult:
-    return _check_sum(conn, "9. Ceny na účtenkách odpovídají ceníku a jsou kladné", [
+    # povolená cena = ceník, nebo ceník upravený některou naší změnou ceny (tabulka price_changes)
+    has_pc = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='price_changes'").fetchone()
+    # u změněné ceny tolerance 1 haléř: engine (numpy) a SQLite zaokrouhlují hraniční x,xx5 různě
+    allowed = f"SELECT product_id, unit_price AS price, {_EPS} AS tol FROM products"
+    if has_pc:
+        allowed += f""" UNION ALL SELECT p.product_id, p.unit_price * (1 + c.change_pct / 100.0), {0.01 + _EPS}
+                        FROM products p JOIN price_changes c
+                          ON c.category_id IS NULL OR c.category_id = p.category_id"""
+    return _check_sum(conn, "9. Ceny na účtenkách odpovídají ceníku (nebo naší změně ceny) a jsou kladné", [
         ("ceník", "SELECT product_id, unit_price FROM products WHERE unit_price <= 0 OR unit_cost <= 0"),
         # různé kombinace (produkt, cena) z účtenek – pár set místo milionů řádků
-        ("účtenky", f"""SELECT x.product_id, x.unit_price, p.unit_price AS list_price
+        ("účtenky", f"""SELECT x.product_id, x.unit_price
                         FROM (SELECT DISTINCT product_id, unit_price FROM transaction_items) x
-                        JOIN products p ON p.product_id = x.product_id
-                        WHERE ABS(x.unit_price - p.unit_price) > {_EPS} OR x.unit_price <= 0"""),
+                        WHERE x.unit_price <= 0 OR NOT EXISTS (
+                          SELECT 1 FROM ({allowed}) a
+                          WHERE a.product_id = x.product_id AND ABS(a.price - x.unit_price) <= a.tol)"""),
     ])
 
 

@@ -497,6 +497,10 @@ body {
 .timeline-bar.decoy {
   background: var(--series-muted);
 }
+.timeline-bar.background {
+  background: var(--series-muted);
+  opacity: 0.45;
+}
 
 /* ---------- Scénář ---------- */
 .grid-fields.wide {

@@ -50,6 +50,14 @@ function saveDraft(next: Partial<Draft>) {
   try { sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft)) } catch { /* plné úložiště: zůstane aspoň v paměti */ }
 }
 
+function dataIssuesText(d: NonNullable<Scenario['data_issues']>) {
+  return [
+    d.duplicate_customers_pct ? `duplicitní zákazníci ${d.duplicate_customers_pct} %` : '',
+    d.missing_values_pct ? `chybějící hodnoty (město, segment) ${d.missing_values_pct} %` : '',
+    d.typos_pct ? `překlepy v názvech ${d.typos_pct} %` : '',
+  ].filter(Boolean).join(', ')
+}
+
 function Interpretation({ scenario }: { scenario: Scenario }) {
   const { status, notes, unsupported_parts: unsupported } = scenario.interpretation
   const info = STATUS[status]
@@ -57,6 +65,7 @@ function Interpretation({ scenario }: { scenario: Scenario }) {
     <Note tone={info.tone} title={info.label}>
       {notes.map((note) => <div key={note}>{note}</div>)}
       {unsupported.length > 0 && <div><b>Tohle simulace neumí a vynechala:</b> {unsupported.join(', ')}</div>}
+      {scenario.data_issues && <div><b>Záměrné chyby v datech:</b> {dataIssuesText(scenario.data_issues)}</div>}
     </Note>
   )
 }
