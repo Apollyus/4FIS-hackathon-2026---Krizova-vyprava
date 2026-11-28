@@ -75,15 +75,18 @@ class Audit:
                                           names=["date", "store_id"])
         d = d.set_index(["date", "store_id"]).reindex(grid).reset_index()
         zero = d[d.n.isna()]
-        self.add(A, "WARN" if len(zero) else "INFO", "Dny bez jediné účtenky (obchod×den)",
-                 f"{len(zero)} z {len(d)}; po obchodech: {zero.groupby('store_id').size().to_dict()}",
-                 sample=zero[["date", "store_id"]].head(10).to_dict("records"))
+        zero_hol = zero[zero.date.isin(CZ_CLOSED)]
+        zero_bad = zero[~zero.date.isin(CZ_CLOSED)]
+        self.add(A, "WARN" if len(zero_bad) else "INFO", "Dny bez jediné účtenky (obchod×den) mimo zavírací svátky",
+                 f"{len(zero_bad)} z {len(d)} (+ {len(zero_hol)} ve svátek = správně zavřeno); "
+                 f"po obchodech: {zero_bad.groupby('store_id').size().to_dict()}",
+                 sample=zero_bad[["date", "store_id"]].head(10).to_dict("records"))
         self.store_day = d.fillna({"n": 0, "rev": 0})
         # A4: propady obratu sítě (< 40 % mediánu) – mezery, které nejsou nulové
         net = self.store_day.groupby("date").rev.sum()
         med = net.rolling(28, center=True, min_periods=7).median()
-        drops = net[net < 0.4 * med]
-        self.add(A, "WARN" if len(drops) else "INFO", "Dny s obratem sítě < 40 % klouzavého mediánu",
+        drops = net[(net < 0.4 * med) & ~net.index.isin(CZ_CLOSED)]
+        self.add(A, "WARN" if len(drops) else "INFO", "Dny s obratem sítě < 40 % klouzavého mediánu (mimo svátky)",
                  f"{len(drops)} dní: {list(drops.index[:15])}")
         # A5: NULLy po sloupcích
         nulls = []
@@ -252,7 +255,13 @@ class Audit:
         g = lt.groupby("supplier_id").agg(base=("base", "first"), rel=("rel", "first"), lt=("lt", "mean"),
                                           on_time=("late", lambda x: (x <= 0).mean()))
         g["gap"] = (g.on_time - g.rel).abs()
-        self.add(C, "WARN" if (g.gap > .15).any() else "INFO", "Dodavatelé: deklarovaná spolehlivost vs. skutečná včasnost",
+        delayed = {e["params"].get("supplier_id") for e in self.sc.get("events", []) if e["type"] == "supplier_delay"}
+        diff = self.sc.get("difficulty", "medium")
+        tol = {"easy": .10, "medium": .10, "hard": .20}.get(diff, .15)
+        bad = g[(g.gap > tol) & ~g.index.isin(delayed)]
+        self.add(C, "WARN" if len(bad) else "INFO",
+                 f"Dodavatelé: deklarovaná spolehlivost vs. skutečná včasnost (obtížnost {diff}, "
+                 f"bez dodavatelů se zpožděním ze scénáře {sorted(x for x in delayed if x)})",
                  "; ".join(f"{i}: rating {r['rel']:.2f} / včas {r['on_time']:.2f}, lhůta {r['lt']:.1f} d (základ {r['base']})" for i, r in g.iterrows()))
         # C9: frekvence nákupů na zákazníka
         f = self.q("select customer_id, count(*) n from transactions where customer_id is not null group by 1")
