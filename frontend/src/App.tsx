@@ -13,7 +13,7 @@ import InvestigationPage from './pages/InvestigationPage.tsx'
 import LabPage from './pages/LabPage.tsx'
 import ScenarioPage from './pages/ScenarioPage.tsx'
 import SettingsPage from './pages/SettingsPage.tsx'
-import { WorldData } from './components/World.tsx'
+import { WorldExplore } from './components/World.tsx'
 import { worldApi, worldRunId, WORLD_PREFIX } from './api/world.ts'
 import { RunStateProvider, useRunState } from './RunState.tsx'
 import ErrorBoundary from './ErrorBoundary.tsx'
@@ -152,8 +152,8 @@ function Shell() {
               <Routes>
                 <Route path="/" element={<HomePage />} />
                 <Route path="/scenario" element={<ScenarioPage />} />
-                <Route path="/data" element={worldId ? <WorldData key={worldId} runId={worldId} /> : <DataPage key={runId} />} />
-                <Route path="/investigation" element={<InvestigationPage key={runId} />} />
+                <Route path="/data" element={<DataPage key={runId} />} />
+                <Route path="/investigation" element={worldId ? <WorldExplore key={worldId} runId={worldId} /> : <InvestigationPage key={runId} />} />
                 <Route path="/lab" element={<LabPage key={runId} />} />
                 <Route path="/agent" element={<AgentPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
@@ -167,14 +167,14 @@ function Shell() {
   )
 }
 
-// U světa z jiného oboru zatím běží jen Data (tabulky, SQL, odhalení pravdy); analýzy počítají s modelem sítě prodejen.
-const WORLD_LIMITED = ['/investigation', '/lab', '/agent']
+// U světa z jiného oboru běží Data (stejná stránka) a zjednodušený Průzkum dat; Lab a Agent počítají s modelem sítě prodejen.
+const WORLD_LIMITED = ['/lab', '/agent']
 function WorldLimited({ search }: { search: string }) {
   return (
     <Empty icon={Search} title="Pro jiný obor tahle stránka zatím není"
       action={<Link to={{ pathname: '/data', search }}><Button>Prozkoumat data</Button></Link>}>
-      Vybraný případ je z jiného oboru než síť prodejen a má vlastní datový model. Průzkum dat, Lab a Agent zatím umí jen síť prodejen.
-      Na stránce Data jsou tabulky, průběh v čase, vlastní SQL a odhalení skutečné příčiny.
+      Vybraný případ je z jiného oboru než síť prodejen a má vlastní datový model. Lab a Agent zatím umí jen síť prodejen.
+      Tabulky a schéma jsou na stránce Data, průběh v čase, vlastní SQL a odhalení příčiny v Průzkumu dat.
     </Empty>
   )
 }

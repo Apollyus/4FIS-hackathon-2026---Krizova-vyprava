@@ -106,6 +106,9 @@ def test_world_api_end_to_end(runs):
     assert [x["run_id"] for x in c.get("/api/world/runs").json()] == [rid]
     tables = {t["name"]: t for t in c.get(f"/api/world/runs/{rid}/tables").json()}
     assert tables["order_items"]["parent"] == "orders" and tables["customers"]["rows"] > 2000
+    assert tables["orders"]["layer"] == "event" and tables["customers"]["layer"] == "master"
+    schema = c.get(f"/api/world/runs/{rid}/schema").json()        # stejný tvar jako /api/schema (stránka Data)
+    assert schema["order_items"]["fks"]["order_id"] == "orders.order_id" and schema["orders"]["pk"] == ["order_id"]
     rows = c.get(f"/api/world/runs/{rid}/tables/orders?limit=5").json()
     assert len(rows) == 5 and {"order_id", "date", "time", "carrier"} <= set(rows[0])
     q = c.post(f"/api/world/runs/{rid}/sql", json={"query": "SELECT carrier, COUNT(*) FROM orders GROUP BY carrier"}).json()

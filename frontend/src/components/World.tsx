@@ -1,12 +1,12 @@
 // Jiný obor než síť prodejen: text -> vlastní datový model a vzorce (LLM) -> dataset -> průzkum dat -> odhalení pravdy.
-// Backend: story2data/world (běhy v runs/world). Obor pozná „Z pár vět“ samo (POST /api/world/classify); úprava je v Krok po kroku (WorldBuilder) a stránka Data
-// pro vybraný svět (WorldData); ve výběru případu nese běh předponu „world:“ (viz worldRunId).
-import { Accordion, Button, Pagination, Select, Table, Textarea, TextInput } from '@mantine/core'
+// Backend: story2data/world (běhy v runs/world). Obor pozná „Z pár vět“ samo (POST /api/world/classify); úprava je v Krok po kroku (WorldBuilder) a Průzkum dat
+// pro vybraný svět (WorldExplore; tabulky a schéma ukazuje stejná stránka Data jako u sítě prodejen); běh má v URL předponu „world:“.
+import { Accordion, Button, Select, Table, Textarea, TextInput } from '@mantine/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowRight, Boxes, Database, Download, Eye, Globe, Play, Sparkles, Table2, Terminal, Wand2 } from 'lucide-react'
+import { ArrowRight, Boxes, Eye, Globe, LineChart as LineChartIcon, Play, Search, Sparkles, Terminal, Wand2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { worldApi, WORLD_PREFIX, type Row, type WorldCondition, type WorldEffect, type WorldSpec, type WorldTable } from '../api/world.ts'
+import { worldApi, WORLD_PREFIX, type WorldCondition, type WorldEffect, type WorldSpec, type WorldTable } from '../api/world.ts'
 import { useNavigate } from 'react-router-dom'
 import { ChartTooltip, Legend, seriesColor } from './charts.tsx'
 import { ErrorNote, Loading, Note, PageHeader, Panel, Tag } from './ui.tsx'
@@ -73,10 +73,15 @@ function columnHint(c: WorldTable['columns'][number]) {
 }
 
 // ------------------------------------------------------------------ datový model a vzorce
-function SpecView({ spec, hideEffects = false }: { spec: WorldSpec; hideEffects?: boolean }) {
+/** Všechny změny ve světě (příčiny, kulisa, falešné stopy) – po odhalení pravdy. */
+function SpecEffects({ spec }: { spec: WorldSpec }) {
+  return <SpecView spec={spec} effectsOnly />
+}
+
+function SpecView({ spec, effectsOnly = false }: { spec: WorldSpec; effectsOnly?: boolean }) {
   return (
     <>
-      <Panel icon={Boxes} title={`Datový model: ${spec.name}`} subtitle={`${spec.domain} · ${czDate(spec.start)} – ${spec.days} dní · seed ${spec.seed}`}>
+      {!effectsOnly && <Panel icon={Boxes} title={`Datový model: ${spec.name}`} subtitle={`${spec.domain} · ${czDate(spec.start)} – ${spec.days} dní · seed ${spec.seed}`}>
         <div className="world-tables">
           {spec.tables.map((t) => (
             <div key={t.name} className="world-table">
@@ -99,8 +104,8 @@ function SpecView({ spec, hideEffects = false }: { spec: WorldSpec; hideEffects?
             </div>
           ))}
         </div>
-      </Panel>
-      {!hideEffects && <Panel icon={Sparkles} title="Co se v datech děje" subtitle="Vzorce a změny, ze kterých se data vygenerují. Příčinu má analytik v datech najít, kulisa je běžný provoz.">
+      </Panel>}
+      <Panel icon={Sparkles} title="Co se v datech děje" subtitle="Vzorce a změny, ze kterých se data vygenerují. Příčinu má analytik v datech najít, kulisa je běžný provoz.">
         {spec.effects.length === 0 ? <p className="hint">Žádné změny – jen základní provoz.</p> : (
           <Table className="data-table" verticalSpacing={6}>
             <Table.Thead><Table.Tr><Table.Th>Co</Table.Th><Table.Th>Role</Table.Th><Table.Th>Změna</Table.Th><Table.Th>Kdy</Table.Th><Table.Th>Pro koho</Table.Th></Table.Tr></Table.Thead>
@@ -123,7 +128,7 @@ function SpecView({ spec, hideEffects = false }: { spec: WorldSpec; hideEffects?
         {spec.data_issues.length > 0 && (
           <p className="hint">Záměrné chyby v datech: {spec.data_issues.map((d) => `${d.kind === 'duplicate' ? 'duplicity' : d.kind === 'missing' ? 'prázdné' : 'překlepy'} ${d.table}${d.column ? `.${d.column}` : ''} ${num(d.pct, 1)} %`).join(', ')}</p>
         )}
-      </Panel>}
+      </Panel>
     </>
   )
 }
@@ -167,42 +172,6 @@ function WeeklyChart({ data, series, format = (v: number) => num(v) }: { data: R
       </div>
       <Legend items={series.map((s, i) => ({ label: s.label, color: s.color ?? seriesColor(i) }))} />
     </>
-  )
-}
-
-function TableBrowser({ runId }: { runId: string }) {
-  const tables = useQuery({ queryKey: ['world-tables', runId], queryFn: () => worldApi.tables(runId) })
-  const [name, setName] = useState<string | null>(null)
-  const [page, setPage] = useState(1)
-  const current = tables.data?.find((t) => t.name === name) ?? tables.data?.[0]
-  const PAGE = 50
-  const rows = useQuery({ queryKey: ['world-rows', runId, current?.name, page], queryFn: () => worldApi.rows(runId, current!.name, PAGE, (page - 1) * PAGE), enabled: !!current })
-  if (tables.isError) return <ErrorNote title="Tabulky nejde načíst" error={tables.error} />
-  if (!tables.data || !current) return <Loading title="Načítám tabulky" />
-  return (
-    <div className="stack">
-      <div className="world-chips">
-        {tables.data.map((t) => (
-          <button key={t.name} type="button" className={`chip ${t.name === current.name ? 'active' : ''}`} onClick={() => { setName(t.name); setPage(1) }}>
-            {t.label ?? t.name} <span className="hint">{num(t.rows)}</span>
-          </button>
-        ))}
-      </div>
-      <div className="table-scroll">
-        <Table className="data-table" striped verticalSpacing={4}>
-          <Table.Thead><Table.Tr>{current.columns.map((c) => <Table.Th key={c.name} title={c.label ?? ''}>{c.name}</Table.Th>)}</Table.Tr></Table.Thead>
-          <Table.Tbody>
-            {(rows.data ?? []).map((r: Row, i) => (
-              <Table.Tr key={i}>{current.columns.map((c) => <Table.Td key={c.name} className={r[c.name] === null ? 'hint' : ''}>{r[c.name] === null ? 'NULL' : String(r[c.name])}</Table.Td>)}</Table.Tr>
-            ))}
-          </Table.Tbody>
-        </Table>
-      </div>
-      <div className="row between">
-        <span className="hint">{current.label ?? current.name}: {num(current.rows)} řádků{current.refs.length ? ` · odkazuje na ${current.refs.map((r) => r.table).join(', ')}` : ''}{current.parent ? ` · patří k ${current.parent}` : ''}</span>
-        <Pagination size="sm" total={Math.max(1, Math.ceil(current.rows / PAGE))} value={page} onChange={setPage} />
-      </div>
-    </div>
   )
 }
 
@@ -274,8 +243,9 @@ function TruthView({ runId }: { runId: string }) {
   )
 }
 
-/** Stránka Data pro vybraný svět: kontroly, týdenní průběh, tabulky, SQL, export a odhalení pravdy. */
-export function WorldData({ runId }: { runId: string }) {
+/** Průzkum dat pro vybraný svět z jiného oboru (tabulky a schéma jsou na stránce Data jako u sítě prodejen):
+ *  průběh v čase, vlastní SQL a odhalení pravdy. Automatické vyšetřování zatím umí jen síť prodejen. */
+export function WorldExplore({ runId }: { runId: string }) {
   const run = useQuery({ queryKey: ['world-run', runId], queryFn: () => worldApi.run(runId) })
   const weekly = useQuery({ queryKey: ['world-weekly', runId], queryFn: () => worldApi.weekly(runId) })
   const [revealed, setRevealed] = useState(false)
@@ -290,34 +260,22 @@ export function WorldData({ runId }: { runId: string }) {
   }, [weekly.data])
   if (run.isError) return <ErrorNote title="Běh nejde načíst" error={run.error} />
   if (!run.data) return <Loading title="Načítám data" />
-  const { meta, spec, checks } = run.data
+  const { meta, spec } = run.data
   const facts = spec.tables.filter((t) => t.kind === 'fact' && !t.parent_table)
   const firstFact = spec.tables.find((t) => t.kind === 'fact')
   const example = firstFact ? `SELECT strftime('%Y-%m', date) AS mesic, COUNT(*) AS pocet\nFROM ${firstFact.name}\nGROUP BY mesic\nORDER BY mesic` : 'SELECT 1'
   return (
     <>
-      <PageHeader icon={Database} title="Data" subtitle={`${meta.name} (${meta.domain}): datový model navrhla AI podle popisu firmy. Kontroly konzistence, průběh v čase, tabulky a vlastní SQL.`} />
-      <SpecView spec={spec} hideEffects={!revealed} />
-      <Panel icon={Database} title="Přehled dat" subtitle={`${Object.keys(meta.rows).length} tabulek · ${num(Object.values(meta.rows).reduce((a, b) => a + b, 0))} řádků · vytvořeno za ${num(meta.timings.total ?? 0, 1)} s`}
-        actions={<Button component="a" href={worldApi.exportUrl(runId)} variant="default" leftSection={<Download size={14} />}>CSV (ZIP)</Button>}>
-        <Note tone={meta.n_checks_passed === meta.n_checks ? 'green' : 'red'} title={`Prošlo ${meta.n_checks_passed} z ${meta.n_checks} kontrol konzistence`}>
-          <Accordion variant="unstyled" chevronPosition="left">
-            <Accordion.Item value="c"><Accordion.Control>Zobrazit kontroly</Accordion.Control>
-              <Accordion.Panel>{checks.map((c) => <div key={c.name}>{c.passed ? '✓' : '✗'} {c.name}{c.passed ? '' : ` – ${c.detail}`}</div>)}</Accordion.Panel>
-            </Accordion.Item>
-          </Accordion>
-        </Note>
-        {chart.length > 0 && <WeeklyChart data={chart} series={facts.map((t) => ({ key: t.name, label: t.label ?? t.name }))} />}
-      </Panel>
-      <Panel icon={Table2} title="Tabulky" subtitle="Náhled vygenerovaných dat po stránkách.">
-        <TableBrowser runId={runId} />
+      <PageHeader icon={Search} title="Průzkum dat" subtitle={`${meta.name} (${meta.domain}): datový model navrhla AI podle popisu firmy. Automatické vyšetřování zatím umí jen síť prodejen, tady je průběh v čase, vlastní SQL a odhalení pravdy.`} />
+      <Panel icon={LineChartIcon} title="Průběh v čase" subtitle="Počet záznamů v jednotlivých tabulkách událostí po týdnech (jen celé týdny).">
+        {weekly.isError ? <ErrorNote title="Průběh nejde načíst" error={weekly.error} /> : chart.length > 0 ? <WeeklyChart data={chart} series={facts.map((t) => ({ key: t.name, label: t.label ?? t.name }))} /> : <Loading title="Načítám průběh" />}
       </Panel>
       <Panel icon={Terminal} title="SQL" subtitle="Vlastní dotaz nad datasetem – stejně jako analytik nebo AI agent.">
         <SqlConsole key={runId} runId={runId} example={example} />
       </Panel>
       <Panel icon={Eye} title="Odhalit pravdu" subtitle="Co se ve světě opravdu stalo a jak by data vypadala bez příčiny."
         actions={!revealed && <Button variant="default" onClick={() => setRevealed(true)}>Odhalit</Button>}>
-        {revealed ? <TruthView runId={runId} /> : <p className="hint">Nejdřív zkuste příčinu najít v datech sami.</p>}
+        {revealed ? <><TruthView runId={runId} /><SpecEffects spec={spec} /></> : <p className="hint">Nejdřív zkuste příčinu najít v datech sami.</p>}
       </Panel>
     </>
   )

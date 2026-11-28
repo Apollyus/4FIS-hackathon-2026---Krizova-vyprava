@@ -7,8 +7,9 @@ zavolá `POST /api/world/classify` (jednoznačné texty podle slov, sporné rozh
 oboru pustí buď hotový model sítě prodejen, nebo obecný svět (návrh modelu → data → rovnou stránka Data).
 **Krok po kroku** pak upravuje to, co vzniklo naposledy (u jiného oboru datový model větou nebo v JSON).
 Hotový svět se vybírá ve stejném výběru případu nahoře (skupina „Jiný obor“, v URL `?run=world:<run_id>`) a zobrazí se
-na stránce **Data** (model, kontroly, průběh, tabulky, SQL, export, odhalení pravdy). Vyšetřování, Lab a Agent zatím
-umí jen síť prodejen a u světa to řeknou. Když klasifikace text omylem pošle do sítě prodejen a ta mu nerozumí celému,
+na stejné stránce **Data** jako síť prodejen (kontroly, seznam tabulek s náhledem a CSV, diagram schématu; backend
+`GET /api/world/runs/{id}/schema` a `layer` v `/tables` vrací tvar `/api/schema`). **Průzkum dat** u světa ukáže průběh
+v čase, vlastní SQL a odhalení pravdy; Lab a Agent zatím umí jen síť prodejen a u světa to řeknou. Když klasifikace text omylem pošle do sítě prodejen a ta mu nerozumí celému,
 nabídne „Navrhnout vlastní datový model“.
 V API je prefix `/api/world`, běhy žijí v `runs/world/`.
 

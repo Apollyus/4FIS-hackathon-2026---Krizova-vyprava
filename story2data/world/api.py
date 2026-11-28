@@ -137,9 +137,30 @@ def tables(run_id: str) -> list[dict]:
             n = conn.execute(f'SELECT COUNT(*) FROM "{t.name}"').fetchone()[0]
             cols = [{"name": c, "label": next((x.label for x in t.columns if x.name == c), None)}
                     for c in spec.column_names(t)]
-            out.append({"name": t.name, "label": t.label, "kind": t.kind, "rows": n, "columns": cols,
+            # layer = stejné členění jako u sítě prodejen, aby stránka Data vypadala stejně
+            out.append({"name": t.name, "label": t.label, "kind": t.kind, "layer": "master" if t.kind == "entity" else "event",
+                        "rows": n, "columns": cols,
                         "parent": t.parent_table,
                         "refs": [{"column": c.name, "table": c.ref_table} for c in t.columns if c.kind == "ref"]})
+        return out
+    finally:
+        conn.close()
+
+
+@router.get("/runs/{run_id}/schema")
+def schema(run_id: str) -> dict:
+    """Schéma světa ve stejném tvaru jako GET /api/schema u sítě prodejen (pro diagram na stránce Data)."""
+    spec = _spec_of(run_id)
+    conn = _conn(run_id)
+    try:
+        out = {}
+        for t in spec.tables:
+            cols = {r["name"]: r["type"] or "TEXT" for r in conn.execute(f'PRAGMA table_info("{t.name}")')}
+            fks = {c.name: f"{c.ref_table}.{spec.table(c.ref_table).id_column}" for c in t.columns if c.kind == "ref"}
+            if (par := spec.parent(t)) is not None:
+                fks[par.id_column] = f"{par.name}.{par.id_column}"
+            out[t.name] = {"layer": "master" if t.kind == "entity" else "event", "priority": "MUST",
+                           "pk": [t.id_column], "columns": cols, "fks": fks}
         return out
     finally:
         conn.close()

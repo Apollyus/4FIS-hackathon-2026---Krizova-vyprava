@@ -41,7 +41,7 @@ export interface WorldMeta {
 }
 export interface WorldRun { meta: WorldMeta; spec: WorldSpec; checks: WorldCheck[] }
 export interface WorldTableInfo {
-  name: string; label?: string | null; kind: 'entity' | 'fact'; rows: number; parent?: string | null
+  name: string; label?: string | null; kind: 'entity' | 'fact'; layer: 'master' | 'event'; rows: number; parent?: string | null
   columns: { name: string; label?: string | null }[]; refs: { column: string; table: string }[]
 }
 export interface WorldTruth {
@@ -88,4 +88,11 @@ export const worldApi = {
   sql: (id: string, query: string) => post<{ columns: string[]; rows: (string | number | null)[][]; truncated: boolean }>(`/runs/${enc(id)}/sql`, { query }),
   truth: (id: string) => http<WorldTruth>(`/runs/${enc(id)}/truth`),
   exportUrl: (id: string) => `/api/world/runs/${enc(id)}/export.zip`,
+  /** Schéma ve tvaru GET /api/schema sítě prodejen (stránka Data). */
+  schema: (id: string) => http<Record<string, { layer: 'dim' | 'master' | 'event' | 'derived'; priority: 'MUST' | 'SHOULD'; pk: string[]; columns: Record<string, string>; fks: Record<string, string> }>>(`/runs/${enc(id)}/schema`),
+  exportAll: async (id: string): Promise<Blob> => {
+    const res = await fetch(`/api/world/runs/${enc(id)}/export.zip`)
+    if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
+    return res.blob()
+  },
 }
