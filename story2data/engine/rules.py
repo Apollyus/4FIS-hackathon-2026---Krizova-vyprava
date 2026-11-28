@@ -38,7 +38,7 @@ SERVICE_COMPLAINT_BASE = 0.0012
 
 # ---------- zásobování ----------
 REORDER_MEMORY_DAYS = 14            # z kolika dní poptávky se odvozuje objednávací bod
-REORDER_SCALE = (0.25, 3.0)         # meze násobku objednávacího bodu proti baseline
+REORDER_SCALE = (0.10, 3.0)         # meze násobku objednávacího bodu proti baseline
 
 # ---------- svátky ----------
 # Zákon 223/2016 Sb.: prodejny nad 200 m² mají v tyto dny zavřeno. Část nákupů se přesune na den předem.

@@ -64,7 +64,7 @@ Výsledek: **0 FAIL, 57 WARN, 235 INFO.**
 | 4 | Rating ≠ včasnost | Šance na zpoždění = 1 − rating (u medium). Easy a hard ji úměrně zmenšují nebo zvětšují. | `engine/rules.py` (`replenish`) |
 | 5 | NPS špička na 0 | Očekávané skóre prodejny má spodní mez 3,5. | `data/derived.py` |
 | 6 | Řádek účtenky = 1 ks | Kusy se nejdřív seskupí do balení podle kategorie (pečivo 2–6, mléčné 1–3, nápoje 1–4…), teprve balení jdou do účtenek. | `data/expand.py` |
-| 7 | Přezásobení | Objednávací bod a cílová zásoba se násobí 14denním průměrem poptávky vůči baseline (meze 0,25–3×). | `engine/simulate.py`, `engine/rules.py` |
+| 7 | Přezásobení | Objednávací bod a cílová zásoba se násobí 14denním průměrem poptávky vůči baseline (meze 0,1–3×). | `engine/simulate.py`, `engine/rules.py` |
 | 8 | Šablonovité stížnosti | Text = volitelný úvod + šablona + volitelný závěr. Unikátních textů je 47–65 % místo 3–13 %. | `data/expand.py` |
 
 Upravené testy: `test_data.py` teď ověřuje „většinou doma (75–95 %)“, konverze v průměru 1,95 ±20 % a podíl řádků s více kusy. Původní testy výslovně vyžadovaly staré nerealistické chování.
