@@ -180,12 +180,12 @@ def _add_usage(status: dict, usage) -> None:
         status["cost_usd"] = round(sum(status[f"{key}_tokens"] * price[key] for key in price) / 1e6, 4)
 
 
-def _ask(client, model: str, messages: list):
+def _ask(client, model: str, messages: list, system: str = SYSTEM_PROMPT, tools: list = TOOLS):
     import anthropic
 
     try:
         return client.beta.messages.create(
-            model=model, max_tokens=16000, system=SYSTEM_PROMPT, tools=TOOLS, messages=messages,
+            model=model, max_tokens=16000, system=system, tools=tools, messages=messages,
             output_config={"effort": "high"},
             cache_control={"type": "ephemeral"},        # rostoucí historie se čte z cache = zlomek ceny
             betas=["server-side-fallback-2026-07-01"],  # odmítnutí klasifikátorem zkusí API na jiném modelu
@@ -201,7 +201,8 @@ def _ask(client, model: str, messages: list):
         raise AgentError(f"Claude API není dostupné: {exc}") from exc
 
 
-def _loop(client, model: str, session: AgentSession, run_dir: Path, status: dict) -> None:
+def _loop(client, model: str, session: AgentSession, run_dir: Path, status: dict,
+          system: str = SYSTEM_PROMPT, tools: list = TOOLS) -> None:
     messages: list = [{"role": "user", "content": TASK}]
     started, nudged = time.monotonic(), False
     for turn in range(1, MAX_TURNS + 1):
@@ -210,7 +211,7 @@ def _loop(client, model: str, session: AgentSession, run_dir: Path, status: dict
         if status.get("cost_usd", 0) > MAX_COST_USD:
             raise AgentError(f"Agent překročil pojistku ceny {MAX_COST_USD} USD.")
 
-        response = _ask(client, model, messages)
+        response = _ask(client, model, messages, system, tools)
         status["turns"] = turn
         _add_usage(status, response.usage)
         _write_status(run_dir, status)
@@ -259,16 +260,18 @@ def _prepare(run_dir: Path) -> tuple[str, dict]:
     return model, status
 
 
-def _execute(run_dir: Path, model: str, status: dict, client=None) -> dict:
+def _execute(run_dir: Path, model: str, status: dict, client=None, mode: dict | None = None) -> dict:
+    """mode = jiný druh datasetu (svět z jiného oboru, story2data/world/agent.py): {session, system, tools}."""
+    mode = mode or {}
     began = time.monotonic()
     try:
-        session = AgentSession(run_dir)
+        session = (mode.get("session") or AgentSession)(run_dir)
         session.log_path = session.run_dir / RUNNING_LOG
         session.answer_path = session.run_dir / RUNNING_ANSWER
         if client is None:
             import anthropic
             client = anthropic.Anthropic(timeout=REQUEST_TIMEOUT_S, max_retries=2)
-        _loop(client, model, session, run_dir, status)
+        _loop(client, model, session, run_dir, status, mode.get("system", SYSTEM_PROMPT), mode.get("tools", TOOLS))
         # teprve teď přepíšeme předchozí nahrávku
         (run_dir / RUNNING_LOG).replace(run_dir / "agent_log.jsonl")
         (run_dir / RUNNING_ANSWER).replace(run_dir / "agent_answer.json")
@@ -294,7 +297,7 @@ def run_agent(run_dir: str | Path, client=None) -> dict:
 _busy = threading.Lock()
 
 
-def start(run_dir: str | Path, client=None) -> dict:
+def start(run_dir: str | Path, client=None, mode: dict | None = None) -> dict:
     """Spustí agenta na pozadí a hned vrátí stav 'running'. Najednou běží jen jeden agent (hlídá útratu)."""
     run_dir = Path(run_dir).resolve()
     if client is None:
@@ -309,7 +312,7 @@ def start(run_dir: str | Path, client=None) -> dict:
 
     def work():
         try:
-            _execute(run_dir, model, status, client)
+            _execute(run_dir, model, status, client, mode)
         finally:
             _busy.release()
 

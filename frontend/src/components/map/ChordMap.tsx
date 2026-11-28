@@ -3,8 +3,7 @@ import { chord, ribbon } from 'd3-chord'
 import { arc } from 'd3-shape'
 import { useMemo, useState } from 'react'
 import type { DataGraph, GraphNode } from '../../api/types.ts'
-import { money } from '../../format.ts'
-import { colorOf, MAP_BACKGROUND, TYPE_LABEL } from './model.ts'
+import { colorOf, MAP_BACKGROUND, typeLabel, valueText } from './model.ts'
 
 const R = 250        // poloměr oblouků
 const BAND = 12
@@ -23,8 +22,10 @@ function flows(graph: DataGraph): Flow[] {
     sums.set(key, flow)
   }
   for (const link of graph.links) {
-    if (link.type === 'product_category') add(supplierOf.get(link.source)!, link.target, link.target, link.revenue)
+    // svět z jiného oboru nemusí mít dodavatele: produkt bez dodavatele do kruhu nepřispívá
+    if (link.type === 'product_category' && supplierOf.has(link.source)) add(supplierOf.get(link.source)!, link.target, link.target, link.revenue)
     if (link.type === 'store_category') add(link.target, regionOf.get(link.source)!, link.target, link.revenue)
+    if (link.type === 'region_category') add(link.target, link.source, link.target, link.revenue)   // svět: pobočka – kategorie přímo
   }
   return [...sums.values()]
 }
@@ -116,13 +117,15 @@ export default function ChordMap({ graph, selected, onSelect }: { graph: DataGra
         {focusNode && (
           <g pointerEvents="none">
             <circle r={78} fill={MAP_BACKGROUND} fillOpacity={0.86} />
-            <text textAnchor="middle" y={-14} fill="#9fb0c9" fontSize={11}>{TYPE_LABEL[focusNode.type]}</text>
+            <text textAnchor="middle" y={-14} fill="#9fb0c9" fontSize={11}>{typeLabel(graph, focusNode.type)}</text>
             <text textAnchor="middle" y={6} fill="#ffffff" fontSize={13} fontWeight={600}>{focusNode.name.length > 22 ? `${focusNode.name.slice(0, 21)}…` : focusNode.name}</text>
-            <text textAnchor="middle" y={26} fill="#e6ecf7" fontSize={12}>{money(focusNode.revenue)}</text>
+            <text textAnchor="middle" y={26} fill="#e6ecf7" fontSize={12}>{valueText(graph, focusNode.revenue)}</text>
           </g>
         )}
       </svg>
-      <div className="map-help">Dodavatelé vpravo nahoře, kategorie dole, regiony vlevo nahoře. Šířka stuhy odpovídá tržbám, tečky jsou produkty.</div>
+      <div className="map-help">{graph.labels
+        ? `${typeLabel(graph, 'category')} dole, ${typeLabel(graph, 'region').toLowerCase()} nahoře. Šířka stuhy odpovídá metrice ${(graph.metric ?? '').toLowerCase()}, tečky jsou ${typeLabel(graph, 'product').toLowerCase()}.`
+        : 'Dodavatelé vpravo nahoře, kategorie dole, regiony vlevo nahoře. Šířka stuhy odpovídá tržbám, tečky jsou produkty.'}</div>
     </div>
   )
 }

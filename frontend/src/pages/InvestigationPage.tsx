@@ -14,7 +14,7 @@ import Traces from '../components/Traces.tsx'
 import Truth from '../components/Truth.tsx'
 import { Empty, ErrorNote, Loading, PageHeader, Panel } from '../components/ui.tsx'
 import Verdict, { OtherHypotheses } from '../components/Verdict.tsx'
-import { dateLabel, longDate, money, signedPct, thousands } from '../format.ts'
+import { dateLabel, longDate, signedPct } from '../format.ts'
 import { useNames } from '../names.ts'
 import { useRunState } from '../RunState.tsx'
 
@@ -26,15 +26,17 @@ export default function InvestigationPage() {
   const [activeEvent, setActiveEvent] = useState<string | null>(null)
   const changeView = (next: string) => { lastView = next; setView(next) }
   const names = useNames(runId)
+  const labels = names.labels        // co je metrika (tržby / výpůjčky…), u sítě prodejen beze změny
   const investigation = useQuery({ queryKey: ['investigate', runId], queryFn: () => api.investigate(runId), enabled: !!runId })
   const total = useQuery({ queryKey: ['decompose', runId, 'total'], queryFn: () => api.decompose(runId, 'total'), enabled: !!runId })
   // kampaně z dat (tabulka marketing_campaigns) – pozorovatelný údaj, ne skrytá pravda
-  const campaigns = useQuery({ queryKey: ['tableRows', runId, 'marketing_campaigns'], queryFn: () => api.tableRows(runId, 'marketing_campaigns', 50, 0), enabled: !!runId })
+  const campaigns = useQuery({ queryKey: ['tableRows', runId, 'marketing_campaigns'], queryFn: () => api.tableRows(runId, 'marketing_campaigns', 50, 0), enabled: !!runId && !labels.world })
   // všechny události ze scénáře (skrytá pravda) – v grafu tržeb jsou vidět hned, aby šlo porovnat příběh s daty
   const truth = useQuery({ queryKey: ['truth', runId], queryFn: () => api.truth(runId), enabled: !!runId })
   if (!runId) return <Empty icon={Search} title="Není vybraný žádný běh">Vyberte dataset v horní liště.</Empty>
 
   const finding = investigation.data
+  const metricLower = labels.metric.toLowerCase()
   const revenue = (total.data ?? []).map((row) => ({ period: row.period, revenue: row.revenue }))
   const periods = revenue.map((row) => row.period)
   const areas = eventAreas((truth.data?.events ?? []) as TruthEvent[], periods)
@@ -54,23 +56,24 @@ export default function InvestigationPage() {
         : !finding ? <Loading timer title="Prohledávám data a ověřuji hypotézy" text="Obvykle to trvá asi 12 sekund. Grafy níže jsou k dispozici hned." />
         : <Verdict finding={finding} names={names} />}
 
-      <Panel icon={ChartLine} title="Týdenní tržby"
-        subtitle={[symptom ? `Svislá čára je zlom, který našla detekce (${longDate(symptom.date)}, ${signedPct(symptom.magnitude_pct)}).` : finding ? 'Detekce v celkových tržbách žádný trvalý zlom nenašla.' : '',
+      <Panel icon={ChartLine} title={`Týdenní ${metricLower}`}
+        subtitle={[symptom ? `Svislá čára je zlom, který našla detekce (${longDate(symptom.date)}, ${signedPct(symptom.magnitude_pct)}).` : finding ? (labels.world ? `Detekce v hlavní metrice (${metricLower}) žádný trvalý zlom nenašla.` : 'Detekce v celkových tržbách žádný trvalý zlom nenašla.') : '',
+          labels.world ? 'Hodnoty jsou očištěné o běžnou sezónnost oboru, zlom se hledá proti normálu.' : '',
           areas.length ? 'Pod grafem jsou události ze scénáře (falešné stopy a kulisy jsou označené). Najeďte na událost myší: zvýrazní se v grafu a ukáže se, kdy trvala.' : ''].join(' ')}>
-        {total.isError ? <ErrorNote title="Tržby se nepodařilo načíst" error={total.error} onRetry={() => void total.refetch()} />
-          : !total.data ? <Loading title="Načítám tržby" />
+        {total.isError ? <ErrorNote title={`${labels.metric} se nepodařilo načíst`} error={total.error} onRetry={() => void total.refetch()} />
+          : !total.data ? <Loading title={`Načítám: ${metricLower}`} />
           : <>
             <ResponsiveContainer width="100%" height={240}>
               <LineChart data={revenue} margin={{ top: 18, right: 12, left: 0, bottom: 0 }}>
                 <CartesianGrid vertical={false} />
                 <XAxis dataKey="period" tickFormatter={dateLabel} minTickGap={24} />
-                <YAxis width={72} tickFormatter={thousands} domain={paddedDomain(revenue.map((row) => row.revenue))} />
-                <Tooltip content={<ChartTooltip format={money} title={(period) => `týden od ${dateLabel(period)}`} />} />
+                <YAxis width={72} tickFormatter={labels.axis} domain={paddedDomain(revenue.map((row) => row.revenue))} />
+                <Tooltip content={<ChartTooltip format={labels.format} title={(period) => `týden od ${dateLabel(period)}`} />} />
                 {areas.filter((area) => area.key === activeEvent && area.x2 > area.x1).map((area) =>
                   <ReferenceArea key={area.key} x1={area.x1} x2={area.x2} fill={area.color} fillOpacity={0.15} />)}
                 {areas.map((area) => <ReferenceLine key={`${area.key}-start`} x={area.x1} stroke={area.color}
                   strokeOpacity={activeEvent === null || activeEvent === area.key ? 0.7 : 0.15} />)}
-                <Line dataKey="revenue" name="Tržby" stroke="var(--text-secondary)" strokeWidth={2} dot={false} isAnimationActive={false} />
+                <Line dataKey="revenue" name={labels.metric} stroke="var(--text-secondary)" strokeWidth={2} dot={false} isAnimationActive={false} />
                 {symptomWeek && <ReferenceLine x={symptomWeek} stroke="var(--accent-ink)" strokeWidth={2} strokeDasharray="5 4"
                   label={{ value: `zlom ${dateLabel(symptom!.date)}`, position: 'top', fill: 'var(--accent-ink)', fontSize: 11 }} />}
               </LineChart>
@@ -82,7 +85,7 @@ export default function InvestigationPage() {
 
       <Tabs defaultValue="decomposition" keepMounted={false}>
         <Tabs.List mb="sm">
-          <Tabs.Tab value="decomposition" leftSection={<Split size={14} />}>Rozklad tržeb</Tabs.Tab>
+          <Tabs.Tab value="decomposition" leftSection={<Split size={14} />}>{labels.world ? `Rozklad: ${metricLower}` : 'Rozklad tržeb'}</Tabs.Tab>
           <Tabs.Tab value="traces" leftSection={<Footprints size={14} />}>Stopy v datech</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="decomposition">

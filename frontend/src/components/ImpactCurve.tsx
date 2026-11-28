@@ -13,7 +13,7 @@ import { ErrorNote, Loading, Note, Panel } from './ui.tsx'
 import { EVENT_KINDS, dayToDate } from '../events.ts'
 import { decimal, integer, longDate, pct, signedPct } from '../format.ts'
 
-type Lever = { field: string; label: string; unit: string; from: number; to: number; min: number; max: number }
+export type Lever = { field: string; label: string; unit: string; from: number; to: number; min: number; max: number }
 
 /** Páky, které jde u události projet: síla + časování. */
 function leversFor(event: ScenarioEvent, scenario: Scenario): Lever[] {
@@ -99,7 +99,9 @@ export default function ImpactCurve({ runId, scenario, names }: { runId: string;
   )
 }
 
-function CurveResult({ result, xLabel, lever }: { result: SweepResult; xLabel: (v: number) => string; lever: Lever }) {
+/** metric = svět z jiného oboru: dopad na jeho hlavní metriku, bez řádků konverze, zásob a stížností. */
+export function CurveResult({ result, xLabel, lever, metric }: { result: SweepResult; xLabel: (v: number) => string; lever: Lever; metric?: string }) {
+  const what = metric ? metric.toLowerCase() : 'tržeb'
   const pts = result.points
   const data = pts.map((p) => ({ value: p.value, p50: p.impact_pct.p50, low: p.impact_pct.p10, band: p.impact_pct.p90 - p.impact_pct.p10 }))
   const withBand = result.seeds > 1
@@ -113,14 +115,16 @@ function CurveResult({ result, xLabel, lever }: { result: SweepResult; xLabel: (
   const last = pts[pts.length - 1], first = pts[0]
   const maxSpread = Math.max(...pts.map((p) => p.impact_pct.p90 - p.impact_pct.p10))
   const metricRows: { label: string; get: (p: SweepResult['points'][number]) => string }[] = [
-    { label: 'Tržby proti světu bez této události', get: (p) => signedPct(p.impact_pct.p50) },
+    { label: metric ? `${metric} proti světu bez tohoto efektu` : 'Tržby proti světu bez této události', get: (p) => signedPct(p.impact_pct.p50) },
     ...(withBand ? [{ label: 'Rozptyl při jiné náhodě', get: (p: SweepResult['points'][number]) => `${decimal(p.impact_pct.p10, 1)} až ${decimal(p.impact_pct.p90, 1)}` }] : []),
-    { label: 'Konverze', get: (p) => `${pct(p.metrics.conversion * 100)} %` },
-    { label: 'Dny bez zásob (prodejna × produkt)', get: (p) => integer(p.metrics.stockout_days) },
-    { label: 'Stížnosti', get: (p) => integer(p.metrics.complaints) },
+    ...(metric ? [{ label: 'Počet záznamů', get: (p: SweepResult['points'][number]) => integer(p.metrics.visitors) }] : [
+      { label: 'Konverze', get: (p: SweepResult['points'][number]) => `${pct(p.metrics.conversion * 100)} %` },
+      { label: 'Dny bez zásob (prodejna × produkt)', get: (p: SweepResult['points'][number]) => integer(p.metrics.stockout_days) },
+      { label: 'Stížnosti', get: (p: SweepResult['points'][number]) => integer(p.metrics.complaints) },
+    ]),
   ]
   return (
-    <Panel title="Jak dopad roste s pákou" subtitle={`Změna tržeb proti stejnému světu bez této jedné události (ostatní události zůstávají, proto se to nemusí rovnat dopadu ve „Vyhodnotit analýzu“). ${withBand ? 'Pásmo = 80 % výsledků při jiné náhodě.' : ''}`}>
+    <Panel title="Jak dopad roste s pákou" subtitle={`Změna ${what} proti stejnému světu bez této jedné události (ostatní události zůstávají, proto se to nemusí rovnat dopadu ve „Vyhodnotit analýzu“). ${withBand ? 'Pásmo = 80 % výsledků při jiné náhodě.' : ''}`}>
       <Note tone="blue">
         {xLabel(first.value)} → {signedPct(first.impact_pct.p50)}, {xLabel(last.value)} → {signedPct(last.impact_pct.p50)}.{' '}
         Nejcitlivější je úsek <b>{xLabel(steepest.from.value)} až {xLabel(steepest.to.value)}</b>: dopad se tam změní o {decimal(Math.abs(steepest.delta), 1)} procentního bodu.
@@ -139,10 +143,10 @@ function CurveResult({ result, xLabel, lever }: { result: SweepResult; xLabel: (
           {result.original != null && <ReferenceLine x={result.original} stroke="var(--accent)" strokeDasharray="4 4" label={{ value: 'teď', fill: 'var(--accent-ink)', position: 'top', fontSize: 12 }} />}
           {withBand && <Area dataKey="low" stackId="band" stroke="none" fill="transparent" isAnimationActive={false} />}
           {withBand && <Area dataKey="band" stackId="band" stroke="none" fill="var(--series-1)" fillOpacity={0.18} isAnimationActive={false} />}
-          <Line dataKey="p50" name="Dopad na tržby" stroke="var(--series-1)" strokeWidth={2.5} dot={{ r: 3 }} isAnimationActive={false} />
+          <Line dataKey="p50" name={metric ? `Dopad: ${metric.toLowerCase()}` : 'Dopad na tržby'} stroke="var(--series-1)" strokeWidth={2.5} dot={{ r: 3 }} isAnimationActive={false} />
         </ComposedChart>
       </ResponsiveContainer>
-      <Legend items={[{ label: 'Dopad na tržby (medián)', color: 'var(--series-1)' }, ...(withBand ? [{ label: 'Rozptyl při jiné náhodě', color: 'var(--accent-soft)' }] : []), ...(result.original != null ? [{ label: 'Současná hodnota', color: 'var(--accent)' }] : [])]} />
+      <Legend items={[{ label: metric ? `Dopad: ${metric.toLowerCase()} (medián)` : 'Dopad na tržby (medián)', color: 'var(--series-1)' }, ...(withBand ? [{ label: 'Rozptyl při jiné náhodě', color: 'var(--accent-soft)' }] : []), ...(result.original != null ? [{ label: 'Současná hodnota', color: 'var(--accent)' }] : [])]} />
       <Table.ScrollContainer minWidth={560}>
         <Table className="data-table">
           <Table.Thead><Table.Tr><Table.Th>{lever.label}</Table.Th>{pts.map((p) => <Table.Th key={p.value} className="num">{xLabel(p.value)}</Table.Th>)}</Table.Tr></Table.Thead>

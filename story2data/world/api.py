@@ -10,7 +10,7 @@ import sqlite3
 import zipfile
 
 import pandas as pd
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
@@ -32,6 +32,10 @@ class EditIn(BaseModel):
 class RunIn(BaseModel):
     spec: WorldSpec
     force: bool = False
+
+
+class QuestionIn(BaseModel):
+    question: str
 
 
 class SqlIn(BaseModel):
@@ -137,9 +141,30 @@ def tables(run_id: str) -> list[dict]:
             n = conn.execute(f'SELECT COUNT(*) FROM "{t.name}"').fetchone()[0]
             cols = [{"name": c, "label": next((x.label for x in t.columns if x.name == c), None)}
                     for c in spec.column_names(t)]
-            out.append({"name": t.name, "label": t.label, "kind": t.kind, "rows": n, "columns": cols,
+            # layer = stejné členění jako u sítě prodejen, aby stránka Data vypadala stejně
+            out.append({"name": t.name, "label": t.label, "kind": t.kind, "layer": "master" if t.kind == "entity" else "event",
+                        "rows": n, "columns": cols,
                         "parent": t.parent_table,
                         "refs": [{"column": c.name, "table": c.ref_table} for c in t.columns if c.kind == "ref"]})
+        return out
+    finally:
+        conn.close()
+
+
+@router.get("/runs/{run_id}/schema")
+def schema(run_id: str) -> dict:
+    """Schéma světa ve stejném tvaru jako GET /api/schema u sítě prodejen (pro diagram na stránce Data)."""
+    spec = _spec_of(run_id)
+    conn = _conn(run_id)
+    try:
+        out = {}
+        for t in spec.tables:
+            cols = {r["name"]: r["type"] or "TEXT" for r in conn.execute(f'PRAGMA table_info("{t.name}")')}
+            fks = {c.name: f"{c.ref_table}.{spec.table(c.ref_table).id_column}" for c in t.columns if c.kind == "ref"}
+            if (par := spec.parent(t)) is not None:
+                fks[par.id_column] = f"{par.name}.{par.id_column}"
+            out[t.name] = {"layer": "master" if t.kind == "entity" else "event", "priority": "MUST",
+                           "pk": [t.id_column], "columns": cols, "fks": fks}
         return out
     finally:
         conn.close()
@@ -213,7 +238,153 @@ def truth(run_id: str) -> dict:
     num = [c for c in weekly.columns if c not in ("table", "week", "metric")]
     weekly[num] = weekly[num].fillna(0)
     gt["weekly"] = _records(weekly)
+    # tvar GroundTruth sítě prodejen (eventAreas, Vyhodnotit analýzu)
+    from story2data.world import analytics
+    gt["events"] = analytics.truth_events(_spec_of(run_id))
+    gt["propagation"] = []
     return gt
+
+
+# ---------------------------------------------------------------- analytika ve tvaru sítě prodejen
+# (stránky Průzkum dat a Mapa zobrazí svět stejnými komponentami; frontend sem posílá běhy „world:…“)
+def _analysis(run_id: str, fn):
+    from story2data.world import analytics
+    spec = _spec_of(run_id)
+    conn = _conn(run_id)
+    try:
+        return fn(analytics, spec, conn)
+    finally:
+        conn.close()
+
+
+@router.get("/runs/{run_id}/labels")
+def analysis_labels(run_id: str) -> dict:
+    return _analysis(run_id, lambda a, spec, conn: a.labels(spec, conn))
+
+
+@router.get("/runs/{run_id}/names")
+def entity_names(run_id: str) -> dict:
+    return _analysis(run_id, lambda a, spec, conn: a.names(spec, conn))
+
+
+@router.get("/runs/{run_id}/investigate")
+def investigate(run_id: str) -> dict:
+    return _analysis(run_id, lambda a, spec, conn: a.investigate(spec, conn))
+
+
+@router.get("/runs/{run_id}/decompose")
+def decompose(run_id: str, by: str = "total") -> list[dict]:
+    try:
+        return _analysis(run_id, lambda a, spec, conn: a.decompose(spec, conn, by))
+    except KeyError as exc:
+        raise HTTPException(422, f"Neznámé členění: {by}") from exc
+
+
+@router.get("/runs/{run_id}/graph")
+def graph(run_id: str) -> dict:
+    return _analysis(run_id, lambda a, spec, conn: a.graph(spec, conn))
+
+
+@router.get("/runs/{run_id}/views")
+def role_list(run_id: str) -> list[dict]:
+    """Stejný tvar jako GET /api/views: u světa jedna role „Přehled“."""
+    specs = _analysis(run_id, lambda a, spec, conn: a.view_specs(spec, conn))
+    return [{"role": "overview", "label": "Přehled", "charts": [{"id": v["id"], "title": v["title"]} for v in specs]}]
+
+
+@router.get("/runs/{run_id}/views/{role}")
+def role_views(run_id: str, role: str) -> list[dict]:
+    if role != "overview":
+        raise HTTPException(404, f"Neznámá role: {role}")
+    return _analysis(run_id, lambda a, spec, conn: a.views(spec, conn))
+
+
+@router.post("/runs/{run_id}/chart")
+def ai_chart(run_id: str, body: QuestionIn) -> dict:
+    from story2data.llm.charts import ChartError, chart_from_text
+    from story2data.llm.client import LLMUnavailable
+    if not body.question.strip():
+        raise HTTPException(422, "Napište, jaký graf chcete vidět.")
+    try:
+        return _analysis(run_id, lambda a, spec, conn: chart_from_text(body.question, conn, a.schema_text(spec, conn), spec.domain))
+    except LLMUnavailable as exc:
+        raise HTTPException(503, f"AI teď není dostupná ({exc}). Použijte přednastavené pohledy.") from exc
+    except ChartError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/runs/{run_id}/agent", status_code=202)
+def start_agent(run_id: str, request: Request) -> dict:
+    """AI agent nad světem (stejná pravidla útraty jako u sítě prodejen: jen localhost nebo S2D_ALLOW_AGENT=1)."""
+    import os
+
+    from story2data import agent as runner
+    from story2data.world import agent as world_agent
+    host = request.client.host if request.client else ""
+    if host not in {"127.0.0.1", "::1", "testclient"} and os.getenv("S2D_ALLOW_AGENT") != "1":
+        raise HTTPException(403, "Spouštění agenta je na tomto serveru vypnuté. Správce ho povolí proměnnou S2D_ALLOW_AGENT=1.")
+    try:
+        return world_agent.start(_dir(run_id))
+    except runner.AgentBusy as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except runner.AgentError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@router.get("/runs/{run_id}/agent")
+def agent_result(run_id: str) -> dict:
+    from story2data.world import agent as world_agent
+    return world_agent.result(_dir(run_id))
+
+
+def _dir(run_id: str):
+    try:
+        return pipeline.run_path(run_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, f"Běh {run_id} neexistuje") from exc
+
+
+@router.get("/runs/{run_id}/compare/{other}")
+def compare(run_id: str, other: str) -> dict:
+    """Lab: CompareResult sítě prodejen pro dva světy (B může být upravená varianta A)."""
+    from story2data.world import analytics
+    sa, sb = _spec_of(run_id), _spec_of(other)
+    ca, cb = _conn(run_id), _conn(other)
+    try:
+        return analytics.compare(sa, ca, sb, cb)
+    finally:
+        ca.close()
+        cb.close()
+
+
+class SweepIn(BaseModel):
+    event_id: str                 # id efektu světa
+    field: str                    # strength (síla v %: násobek × 100 nebo podíl v %) | start_day
+    values: list[float]
+    seeds: int = 1
+
+
+@router.post("/runs/{run_id}/sweep")
+def sweep(run_id: str, body: SweepIn) -> dict:
+    """Lab – křivka dopadu: jedna páka jednoho efektu, jen generování v paměti (bez datasetu)."""
+    from story2data.world import analytics
+    if not 1 <= len(body.values) <= 20 or not 1 <= body.seeds <= 5:
+        raise HTTPException(422, "Nejvýš 20 hodnot a 5 náhod.")
+    try:
+        return analytics.sweep(_spec_of(run_id), body.event_id, body.field, body.values, body.seeds)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/runs/{run_id}/counterfactual")
+def counterfactual(run_id: str) -> list[dict]:
+    from story2data.world import analytics
+    spec = _spec_of(run_id)
+    try:
+        daily = pd.read_csv(pipeline.run_path(run_id) / "_truth" / "daily.csv")
+    except (FileNotFoundError, OSError) as exc:
+        raise HTTPException(404, f"Pravda běhu {run_id} neexistuje") from exc
+    return analytics.counterfactual(spec, daily)
 
 
 @router.get("/runs/{run_id}/export.zip")

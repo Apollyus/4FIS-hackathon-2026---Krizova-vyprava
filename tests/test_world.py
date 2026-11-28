@@ -106,6 +106,9 @@ def test_world_api_end_to_end(runs):
     assert [x["run_id"] for x in c.get("/api/world/runs").json()] == [rid]
     tables = {t["name"]: t for t in c.get(f"/api/world/runs/{rid}/tables").json()}
     assert tables["order_items"]["parent"] == "orders" and tables["customers"]["rows"] > 2000
+    assert tables["orders"]["layer"] == "event" and tables["customers"]["layer"] == "master"
+    schema = c.get(f"/api/world/runs/{rid}/schema").json()        # stejný tvar jako /api/schema (stránka Data)
+    assert schema["order_items"]["fks"]["order_id"] == "orders.order_id" and schema["orders"]["pk"] == ["order_id"]
     rows = c.get(f"/api/world/runs/{rid}/tables/orders?limit=5").json()
     assert len(rows) == 5 and {"order_id", "date", "time", "carrier"} <= set(rows[0])
     q = c.post(f"/api/world/runs/{rid}/sql", json={"query": "SELECT carrier, COUNT(*) FROM orders GROUP BY carrier"}).json()
@@ -126,3 +129,82 @@ def test_world_api_end_to_end(runs):
 def test_classify_without_llm(text, retail, monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "none")
     assert interpret.classify(text)["retail"] is retail
+
+
+def test_world_analysis_has_retail_shapes_and_finds_cause(runs):
+    """Průzkum dat a Mapa u světa: stejné tvary jako u sítě prodejen; e-shop: výpadek PPL v dubnu."""
+    from fastapi.testclient import TestClient
+
+    from story2data.api.main import app
+    c = TestClient(app)
+    rid = run(_load("eshop"), force=True)["meta"]["run_id"]
+    base = f"/api/world/runs/{rid}"
+    labels = c.get(f"{base}/labels").json()
+    assert labels["groups"] and labels["metric"]
+    inv = c.get(f"{base}/investigate").json()
+    assert set(inv) == {"symptom", "localized", "mechanisms", "hypotheses", "series"}
+    assert all({"cause", "entity", "support", "against", "score"} <= set(h) for h in inv["hypotheses"])
+    dec = c.get(f"{base}/decompose", params={"by": labels["groups"][0]["value"]}).json()
+    assert dec and {"period", "group", "revenue", "visitors", "conversion", "avg_basket"} <= set(dec[0])
+    assert c.get(f"{base}/decompose", params={"by": "nic"}).status_code == 422
+    truth = c.get(f"{base}/truth").json()
+    assert {e["event_id"] for e in truth["events"] if e["role"] == "cause"} == set(truth["causes"])
+    cf = c.get(f"{base}/counterfactual").json()
+    assert cf and {"date", "revenue_actual", "revenue_cf"} <= set(cf[0])
+    graph = c.get(f"{base}/graph").json()
+    assert graph["nodes"] and {n["type"] for n in graph["nodes"]} <= {"region", "store", "category", "supplier", "product"}
+    views = c.get(f"{base}/views/overview").json()
+    assert views and not any(v["error"] for v in views)
+    assert c.get(f"{base}/names").json()
+
+
+def test_world_analysis_does_not_read_effects():
+    """Analýza (bez truth/counterfactual) nesmí záviset na efektech: stejná data, jiné popisky efektů -> stejný výsledek."""
+    import sqlite3
+    import tempfile
+    from pathlib import Path
+
+    from story2data.world import analytics
+    from story2data.world.pipeline import _write_sqlite
+    spec = _load("posilovna")
+    tables = generate(spec).tables
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / "x.sqlite"
+        _write_sqlite(path, tables)
+        conn = sqlite3.connect(path)
+        a = analytics.investigate(spec, conn)
+        hidden = spec.model_copy(update={"effects": []})
+        b = analytics.investigate(hidden, conn)
+        conn.close()
+    assert a == b
+
+
+def test_world_agent_runs_with_world_tools_and_scores(runs):
+    """Agent nad světem: nástroje vidí tabulky světa, odpověď se skóruje proti příčinám světa."""
+    from types import SimpleNamespace
+
+    from story2data import agent as base
+    from story2data.world import agent as world_agent
+
+    rid = run(_load("eshop"), force=True)["meta"]["run_id"]
+    run_dir = run_path(rid)
+    answer = {"primary_cause": {"type": "change", "description": "výpadek dopravce PPL", "entity": "PPL"},
+              "start_date": "2026-04-06", "affected": {"groups": ["PPL"]}, "impact_estimate_pct": 3.0,
+              "evidence": [{"claim": "objednávky", "sql": "SELECT COUNT(*) FROM orders"}], "alternatives_rejected": [], "confidence": 0.7}
+    usage = SimpleNamespace(input_tokens=10, output_tokens=5, cache_creation_input_tokens=0, cache_read_input_tokens=0)
+    tool = lambda i, n, a: SimpleNamespace(type="tool_use", id=i, name=n, input=a)            # noqa: E731
+    replies = iter([SimpleNamespace(content=[tool("1", "list_tables", {})], stop_reason="tool_use", usage=usage),
+                    SimpleNamespace(content=[tool("2", "submit_answer", {"answer": answer})], stop_reason="tool_use", usage=usage)])
+    seen = []
+    client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(
+        create=lambda **kw: (seen.append(kw), next(replies))[1])))
+    model, status = base._prepare(run_dir)
+    out = base._execute(run_dir, model, status, client, world_agent.mode(run_dir))
+    assert out["state"] == "done", out
+    assert "e-shop" in seen[0]["system"].lower() or "káv" in seen[0]["system"].lower()
+    log = (run_dir / "agent_log.jsonl").read_text(encoding="utf-8")
+    assert "orders" in log and "store_visits_daily" not in log
+    res = world_agent.result(run_dir)
+    assert res["answer"]["primary_cause"]["description"] == "výpadek dopravce PPL"
+    assert set(res["score"]["breakdown"]) == {"cause_type", "entity", "timing", "scope", "evidence"}
+    assert res["score"]["breakdown"]["cause_type"] == 30.0 and res["score"]["breakdown"]["evidence"] == 5.0

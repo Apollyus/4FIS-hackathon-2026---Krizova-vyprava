@@ -70,10 +70,14 @@ export interface GraphNode {
 export interface GraphLink {
   source: string
   target: string
-  type: 'store_region' | 'product_category' | 'product_supplier' | 'store_category'
+  type: 'store_region' | 'product_category' | 'product_supplier' | 'store_category' | 'region_category'
   revenue: number
 }
-export interface DataGraph { nodes: GraphNode[]; links: GraphLink[] }
+export interface DataGraph {
+  nodes: GraphNode[]; links: GraphLink[]
+  // jen svět z jiného oboru: co znamenají typy uzlů (region = pobočky, product = knihy…), jejich tabulky a metrika
+  labels?: Partial<Record<GraphNode['type'], string>>; tables?: Partial<Record<GraphNode['type'], string>>; metric?: string; money?: boolean
+}
 
 export interface CleanupResult { deleted: number; failed: string[]; freed_bytes: number }
 
@@ -147,6 +151,7 @@ export interface Hypothesis {
   support: string[]
   against: string[]
   score: number
+  date?: string                 // jen svět z jiného oboru: kdy začal zlom, ze kterého hypotéza vychází
 }
 
 export interface Findings {

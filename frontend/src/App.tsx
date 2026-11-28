@@ -13,7 +13,6 @@ import InvestigationPage from './pages/InvestigationPage.tsx'
 import LabPage from './pages/LabPage.tsx'
 import ScenarioPage from './pages/ScenarioPage.tsx'
 import SettingsPage from './pages/SettingsPage.tsx'
-import { WorldData } from './components/World.tsx'
 import { worldApi, worldRunId, WORLD_PREFIX } from './api/world.ts'
 import { RunStateProvider, useRunState } from './RunState.tsx'
 import ErrorBoundary from './ErrorBoundary.tsx'
@@ -152,7 +151,7 @@ function Shell() {
               <Routes>
                 <Route path="/" element={<HomePage />} />
                 <Route path="/scenario" element={<ScenarioPage />} />
-                <Route path="/data" element={worldId ? <WorldData key={worldId} runId={worldId} /> : <DataPage key={runId} />} />
+                <Route path="/data" element={<DataPage key={runId} />} />
                 <Route path="/investigation" element={<InvestigationPage key={runId} />} />
                 <Route path="/lab" element={<LabPage key={runId} />} />
                 <Route path="/agent" element={<AgentPage />} />
@@ -167,14 +166,15 @@ function Shell() {
   )
 }
 
-// U světa z jiného oboru zatím běží jen Data (tabulky, SQL, odhalení pravdy); analýzy počítají s modelem sítě prodejen.
-const WORLD_LIMITED = ['/investigation', '/lab', '/agent']
+// Svět z jiného oboru: Data a Průzkum dat jsou stejné stránky (analytika ve stejném tvaru z /api/world);
+// Lab a Agent zatím počítají s modelem sítě prodejen.
+const WORLD_LIMITED: string[] = []
 function WorldLimited({ search }: { search: string }) {
   return (
     <Empty icon={Search} title="Pro jiný obor tahle stránka zatím není"
       action={<Link to={{ pathname: '/data', search }}><Button>Prozkoumat data</Button></Link>}>
-      Vybraný případ je z jiného oboru než síť prodejen a má vlastní datový model. Průzkum dat, Lab a Agent zatím umí jen síť prodejen.
-      Na stránce Data jsou tabulky, průběh v čase, vlastní SQL a odhalení skutečné příčiny.
+      Vybraný případ je z jiného oboru než síť prodejen a má vlastní datový model. Lab a Agent zatím umí jen síť prodejen.
+      Tabulky, schéma a mapa jsou na stránce Data, závěr, rozklad, stopy, vlastní grafy a vyhodnocení v Průzkumu dat.
     </Empty>
   )
 }
