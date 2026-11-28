@@ -146,8 +146,11 @@ def _assemble(out: dict, text: str, baseline: Baseline, base: Scenario) -> Scena
 
     status = out.get("status", "supported")
     unsupported = [str(x) for x in out.get("unsupported_parts", [])]
-    if not events:
-        status = "unsupported"                       # bez událostí nic nesimulujeme z příběhu
+    if not events and (unsupported or status == "unsupported"):
+        status = "unsupported"                       # příběh něco chtěl, ale nic z toho simulace neumí
+    elif not events:
+        # „nic mimořádného se nestalo“ = platný klidný svět (kontrola, že analýza nehlásí falešný poplach)
+        out = {**out, "notes": [*out.get("notes", []), "Žádná událost: vznikne klidný svět bez zásahů."]}
     elif unsupported and status == "supported":
         status = "partial"                           # nikdy netvrdit „vše pokryto“, když něco chybí
 

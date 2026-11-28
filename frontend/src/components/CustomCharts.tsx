@@ -77,6 +77,8 @@ function ChartCard({ chart, onClose }: { chart: ChartResult; onClose?: () => voi
 
 // grafy od AI přežijí přepnutí pohledu i stránky (do obnovení okna)
 const savedAiCharts = new Map<string, ChartResult[]>()
+/** Po smazání běhů (Nastavení) zapomenout AI grafy, patřily k datům, která už nejsou. */
+export const clearSavedCharts = () => savedAiCharts.clear()
 
 export default function CustomCharts({ runId }: { runId: string }) {
   const roles = useQuery({ queryKey: ['views'], queryFn: api.views })

@@ -105,6 +105,15 @@ def test_unsupported_story(fake_llm, baseline, base):
     assert sc.interpretation.unsupported_parts == ["manažer krade ze skladu"]
 
 
+def test_nothing_happened_is_a_valid_calm_world(fake_llm, baseline, base):
+    """„Nic se nestalo“: žádná událost a nic nepodporovaného = klidný svět, ne „nepodporováno“ (dřív 422)."""
+    _, answers = fake_llm
+    answers.append(_out([], status="supported"))
+    sc = interpret("12 prodejen, půl roku 2026. Nic mimořádného se nestalo.", baseline, base)
+    assert sc.events == [] and sc.interpretation.status == "supported"
+    assert any("klidný svět" in n for n in sc.interpretation.notes)
+
+
 def test_partial_never_reported_as_supported(fake_llm, baseline, base):
     _, answers = fake_llm
     answers.append(_out([_ev("competitor_price_war", region_id="REG2", price_cut_pct=15)],

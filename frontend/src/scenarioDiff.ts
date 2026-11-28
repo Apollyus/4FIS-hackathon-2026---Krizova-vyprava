@@ -3,6 +3,17 @@ import type { Scenario, ScenarioEvent } from './api/types.ts'
 import { dayToDate, EVENT_KINDS } from './events.ts'
 import { longDate } from './format.ts'
 
+/** Porovnání bez ohledu na pořadí klíčů a na prázdná pole (starší běhy nemají pole, která novější mají jako null). */
+function canon(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canon)
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== null && v !== undefined).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, canon(v)]))
+  }
+  return value
+}
+export const sameJson = (a: unknown, b: unknown) => JSON.stringify(canon(a)) === JSON.stringify(canon(b))
+
 const DIFFICULTY: Record<string, string> = { easy: 'lehká', medium: 'střední', hard: 'těžká' }
 const ROLE: Record<string, string> = { cause: 'skutečná příčina', decoy: 'falešná stopa' }
 
@@ -24,8 +35,8 @@ const duration = (d: number | null) => (d == null ? 'do konce' : `${d} dní`)
 /** Seznam rozdílů B proti A. Prázdný seznam = stejné parametry. */
 export function scenarioDiff(a: Scenario, b: Scenario, name: (id: string) => string): string[] {
   const out: string[] = []
-  if (JSON.stringify(a.company) !== JSON.stringify(b.company)) out.push('jiná firma')
-  if (JSON.stringify(a.period) !== JSON.stringify(b.period)) out.push('jiné období')
+  if (!sameJson(a.company, b.company)) out.push('jiná firma')
+  if (!sameJson(a.period, b.period)) out.push('jiné období')
   if (a.seed !== b.seed) out.push(`náhoda (seed) ${a.seed} → ${b.seed}`)
   if (a.difficulty !== b.difficulty) out.push(`obtížnost ${DIFFICULTY[a.difficulty]} → ${DIFFICULTY[b.difficulty]}`)
 

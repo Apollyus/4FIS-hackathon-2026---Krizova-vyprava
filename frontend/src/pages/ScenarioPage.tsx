@@ -12,6 +12,7 @@ import { ErrorNote, Loading, Note, PageHeader, Panel, Tag } from '../components/
 import { COMPANY_FIELDS, EVENT_KINDS, brokenEvents, describeChanges, entityLabel, isValidDate } from '../events.ts'
 import { CREATE_KEY, STORY_KEY, useLastMutation } from '../generation.ts'
 import { useRunState } from '../RunState.tsx'
+import { sameJson } from '../scenarioDiff.ts'
 
 const QUICK_EXAMPLES = [
   { label: 'Pozdní dodávky', text: 'Síť 20 prodejen v 5 regionech, data za rok 2025. Od května začne dodavatel mléčných výrobků postupně dodávat pozdě, až o 8 dní. Zároveň běží reklamní kampaň.' },
@@ -39,6 +40,7 @@ const STATUS = {
 // rozepsaná práce přežije přechod na jinou stránku a zpět i přenačtení (F5, HMR) – drží ji sessionStorage
 type Draft = { mode: string; quick: string; story: string; edit: string; scenario: Scenario | null }
 const DRAFT_KEY = 'story2data.scenario-draft'
+let appliedQuickAt = 0   // který výsledek „z pár vět“ už formulář převzal (přežije odchod ze stránky)
 const draft: Draft = { mode: 'quick', quick: '', story: '', edit: '', scenario: null, ...loadDraft() }   // začíná prázdné, příklady jsou na kliknutí
 function loadDraft(): Partial<Draft> {
   try { return JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? '{}') as Partial<Draft> } catch { return {} }
@@ -61,7 +63,7 @@ function Interpretation({ scenario }: { scenario: Scenario }) {
 
 export default function ScenarioPage() {
   const navigate = useNavigate()
-  const { setRunId } = useRunState()
+  const { runId, setRunId } = useRunState()
   const queryClient = useQueryClient()
   const examples = useQuery({ queryKey: ['examples'], queryFn: api.examples })
   const [mode, setMode] = useState(draft.mode)
@@ -77,12 +79,18 @@ export default function ScenarioPage() {
   useEffect(() => { saveDraft({ mode, quick: quickText, story, edit: instruction, scenario }) }, [mode, quickText, story, instruction, scenario])
 
   const replaceScenario = (next: Scenario) => { setScenario(next); setOpenEvent(null); setRevision((r) => r + 1) }
+  // vybraný případ (horní lišta): prázdný formulář začne jeho scénářem; rozpracovaný koncept se nepřepisuje,
+  // jen se nabídne načtení (viz upozornění v režimu Krok po kroku)
+  const selected = useQuery({ queryKey: ['run', runId], queryFn: () => api.run(runId), enabled: !!runId })
   useEffect(() => {
     if (scenario || !examples.data?.length) return
-    const first = examples.data.find((s) => s.scenario_id === 'supplier_delay') ?? examples.data[0]
+    if (runId && !selected.data && !selected.isError) return          // počkat na scénář vybraného případu
+    const first = selected.data?.scenario ?? examples.data.find((s) => s.scenario_id === 'supplier_delay') ?? examples.data[0]
     setScenario(structuredClone(first))
     setStory(first.interpretation.source_text)
-  }, [examples.data, scenario])
+  }, [examples.data, scenario, runId, selected.data, selected.isError])
+  const differsFromSelected = !!scenario && !!selected.data && !sameScenario(scenario, selected.data.scenario)
+  const loadSelected = () => { if (selected.data) { replaceScenario(structuredClone(selected.data.scenario)); setStory(selected.data.scenario.interpretation.source_text); setInterpreted(false); setLastEdit(null) } }
 
   const baseline = useQuery({ queryKey: ['baseline', scenario?.seed, scenario?.company], queryFn: () => api.baseline(scenario!), enabled: !!scenario && mode === 'manual' })
   const openRun = (runId: string, page: 'data' | 'investigation') => { setRunId(runId); navigate(`/${page}?run=${encodeURIComponent(runId)}`) }
@@ -115,9 +123,18 @@ export default function ScenarioPage() {
   const quickPending = quickState?.status === 'pending'
   const createPending = createState?.status === 'pending'
   const quickResult = quickState?.status === 'success' ? quickState.data : undefined
+  // výsledek „z pár vět“ převezme formulář i tehdy, když generování doběhlo, zatímco byl uživatel jinde
+  // (dřív zůstal starý scénář a „Upravit parametry“ otevřelo předchozí zadání)
+  useEffect(() => {
+    if (!quickResult || !quickState || quickState.submittedAt === appliedQuickAt) return
+    appliedQuickAt = quickState.submittedAt
+    replaceScenario(quickResult.scenario)
+    setStory(quickResult.scenario.interpretation.source_text)
+    setLastEdit(null)
+  }, [quickResult, quickState])
   const runQuick = (text: string) => quick.mutate(text, {
     onSuccess: (result) => {
-      replaceScenario(result.scenario)
+      // formulář převezme výsledek efekt výše, vybraný běh přepne kostra aplikace (useFollowGenerated)
       // když aplikace pochopila všechno, jde se rovnou vyšetřovat; jinak nejdřív ukážeme, co pochopila
       if (result.scenario.interpretation.status === 'supported') openRun(result.run.run_id, 'investigation')
     },
@@ -176,6 +193,12 @@ export default function ScenarioPage() {
         examples.isError ? <ErrorNote title="Vzorové scénáře se nepodařilo načíst" error={examples.error} onRetry={() => void examples.refetch()} />
           : !examples.data || !scenario ? <Loading title="Načítám scénáře" />
           : <>
+            {differsFromSelected && (
+              <Note tone="neutral" title="Formulář neobsahuje scénář vybraného případu">
+                Vpravo nahoře je vybraný jiný případ, než jaký je tu rozpracovaný. Data se vytvoří z formuláře.
+                <div className="row" style={{ marginTop: 8 }}><Button size="compact-sm" variant="default" onClick={loadSelected}>Načíst scénář vybraného případu</Button></div>
+              </Note>
+            )}
             <Panel icon={MessageSquareText} title="1. Příběh" subtitle="Vyberte vzor, nebo popište vlastní situaci a nechte ji převést na parametry.">
               <div className="row">
                 <span className="hint">Vzory:</span>
@@ -271,6 +294,11 @@ export default function ScenarioPage() {
       )}
     </>
   )
+}
+
+/** Stejný svět? (firma, období, seed, obtížnost, události; text a ID scénáře nerozhodují) */
+function sameScenario(a: Scenario, b: Scenario) {
+  return sameJson([a.seed, a.difficulty, a.period, a.company, a.events], [b.seed, b.difficulty, b.period, b.company, b.events])
 }
 
 function PeriodStart({ value, onCommit }: { value: string; onCommit: (value: string) => void }) {

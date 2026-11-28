@@ -3,7 +3,7 @@
 import { Button } from '@mantine/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, PlayCircle } from 'lucide-react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { api, setMockRun, USE_MOCK } from '../api/client.ts'
 import { Note } from './ui.tsx'
 
@@ -39,10 +39,11 @@ export function OpenDemoButton({ variant = 'filled', label = 'Prohlédnout ukáz
 
 /** Pruh nahoře na Datech / Vyšetřování dat / Labu, když je otevřená ukázka. */
 export function DemoBanner() {
+  const { search } = useLocation()   // přechod na Scénář nesmí zahodit vybraný běh
   return (
     <Note tone="amber" title="Prohlížíte ukázkový případ">
       Jde o předpřipravený příběh (zpoždění dodavatele a souběžná reklamní kampaň), na kterém je vidět, co aplikace umí.
-      Vlastní data vytvoříte na stránce <Link to="/scenario">Scénář</Link>.
+      Vlastní data vytvoříte na stránce <Link to={{ pathname: '/scenario', search }}>Scénář</Link>.
     </Note>
   )
 }

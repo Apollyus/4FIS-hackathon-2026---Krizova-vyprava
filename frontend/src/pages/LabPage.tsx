@@ -5,7 +5,7 @@ import { ChartLine, FlaskConical, Globe, Play, Plus, Scale, SlidersHorizontal } 
 import { useState } from 'react'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { api } from '../api/client.ts'
-import type { CounterfactualRow, Scenario, ScenarioEvent } from '../api/types.ts'
+import type { CounterfactualRow, RunResult, Scenario, ScenarioEvent } from '../api/types.ts'
 import EventEditor, { Timeline } from '../components/EventEditor.tsx'
 import ImpactCurve from '../components/ImpactCurve.tsx'
 import { ChartTooltip, Legend, paddedDomain, SERIES_COLORS } from '../components/charts.tsx'
@@ -14,6 +14,7 @@ import { EVENT_KINDS } from '../events.ts'
 import { dateLabel, decimal, fullWeeks, integer, money, pct, signedPct, thousands } from '../format.ts'
 import { runTime, scenarioLabel, useNames } from '../names.ts'
 import { scenarioDiff } from '../scenarioDiff.ts'
+import { LAB_KEY, useLastMutation } from '../generation.ts'
 import { outdatedSuffix } from '../components/Outdated.tsx'
 import { useRunState } from '../RunState.tsx'
 
@@ -24,10 +25,9 @@ const metricValue = (name: string, v: number) =>
  *  obtížnost) a spustit svět znovu se stejnou náhodou. Výsledek = běh B pro srovnání A/B. */
 function Experiment({ scenario }: { scenario: Scenario }) {
   const queryClient = useQueryClient()
-  const { runId, compareRunIds, setCompareRunIds } = useRunState()
+  const { runId, addCompareRun } = useRunState()
   const [draft, setDraft] = useState<Scenario>(() => structuredClone(scenario))
   const [openEvent, setOpenEvent] = useState<string | null>(null)
-  const [same, setSame] = useState(false)
   const baseline = useQuery({ queryKey: ['baseline', scenario.seed, scenario.company], queryFn: () => api.baseline(scenario) })
   const changed = JSON.stringify(draft.events) !== JSON.stringify(scenario.events) || draft.difficulty !== scenario.difficulty
   const update = (change: (s: Scenario) => Scenario) => setDraft((s) => change(s))
@@ -39,15 +39,19 @@ function Experiment({ scenario }: { scenario: Scenario }) {
     update((s) => ({ ...s, events: [...s.events, event] }))
     setOpenEvent(event.event_id)
   }
+  // Pokus běží i po odchodu z Labu (globální MutationCache pod klíčem běhu A). Po doběhnutí se jeho běh
+  // přidá k porovnání, ale jen když je pořád vybraný stejný běh A (addCompareRun čte aktuální URL).
   const create = useMutation({
-    mutationFn: () => api.createRun(draft),
+    mutationKey: LAB_KEY(runId), gcTime: Infinity,
+    mutationFn: (s: Scenario) => api.createRun(s),
     onSuccess: async (result) => {
       await queryClient.invalidateQueries({ queryKey: ['runs'] })
-      // nový pokus se k porovnání přidá (postupně vznikne sada variant); nejstarší vypadne nad limit
-      setSame(result.run_id === runId)
-      if (result.run_id !== runId) setCompareRunIds([...compareRunIds.filter((id) => id !== result.run_id), result.run_id].slice(-MAX_COMPARED))
+      addCompareRun(runId, result.run_id, MAX_COMPARED)
     },
   })
+  const last = useLastMutation<RunResult, Scenario>(LAB_KEY(runId))
+  const pending = last?.status === 'pending'
+  const same = last?.status === 'success' && last.data?.run_id === runId
   return (
     <>
       <Panel icon={SlidersHorizontal} title="Co by bylo, kdyby…" subtitle="Upravte cokoli na událostech: sílu, kdo je zasažen, začátek, náběh, délku nebo roli. Můžete i přidat nebo odebrat událost. Firma i náhoda zůstanou stejné, takže rozdíl způsobí jen vaše změny."
@@ -71,13 +75,13 @@ function Experiment({ scenario }: { scenario: Scenario }) {
           <span className="hint">{changed ? 'Nový běh trvá asi 20 sekund. Původní data zůstanou.' : 'Změňte aspoň jednu věc.'}</span>
           <div className="row">
             {changed && <Button variant="default" onClick={() => setDraft(structuredClone(scenario))}>Vrátit změny</Button>}
-            <Button leftSection={<Play size={14} />} loading={create.isPending} disabled={!changed} onClick={() => create.mutate()}>Spustit se změnou</Button>
+            <Button leftSection={<Play size={14} />} loading={pending} disabled={!changed || pending} onClick={() => create.mutate(draft)}>Spustit se změnou</Button>
           </div>
         </div>
       </Panel>
-      {create.isPending && <Loading timer title="Simuluji upravený svět" />}
-      {create.isError && <ErrorNote title="Nový běh se nepodařilo vytvořit" error={create.error} onRetry={() => create.mutate()} />}
-      {same && !create.isPending && <Note tone="amber" title="Vyšel stejný běh">Se stejnými parametry vznikne tentýž dataset. Zvolte jinou hodnotu.</Note>}
+      {pending && <Loading timer since={last?.submittedAt} title="Simuluji upravený svět" text="Můžete mezitím přejít jinam, výsledek se přidá k porovnání." />}
+      {last?.status === 'error' && <ErrorNote title="Nový běh se nepodařilo vytvořit" error={last.error} onRetry={() => create.mutate(last.variables ?? draft)} />}
+      {same && <Note tone="amber" title="Vyšel stejný běh">Se stejnými parametry vznikne tentýž dataset. Zvolte jinou hodnotu.</Note>}
     </>
   )
 }
