@@ -154,7 +154,9 @@ def test_hidden_params_shapes_and_ranges(baseline):
     assert (prods["category_id"].to_numpy()[ok] == prods["category_id"].to_numpy()[sub[ok]]).all()
     assert (prods["supplier_id"].to_numpy()[ok] != prods["supplier_id"].to_numpy()[sub[ok]]).all()
     # ~3 kusy na účtenku při ~65 % konverzi => ~1,95 kusu na návštěvníka
-    assert baseline.propensity.sum(axis=1) == pytest.approx(1.95)
+    # konverze × košík: v průměru 0,65 × 3 kusy, prodejny se liší kupní silou (±20 %)
+    tot = baseline.propensity.sum(axis=1)
+    assert (tot > 1.95 * 0.79).all() and (tot < 1.95 * 1.21).all() and tot.std() > 0.05
 
 
 def test_summary_for_llm(baseline):
@@ -335,12 +337,13 @@ def test_receipts_internally_consistent(small, small_ds):
     visits = small_ds.tables["store_visits_daily"].set_index(["date", "store_id"])["visitors"]
     n_tx = tx.groupby(["date", "store_id"]).size()
     assert (visits.loc[n_tx.index] >= n_tx).all()
-    # ~3 kusy na účtenku, ~40 % s kartou, zákazník z domovské prodejny
+    # ~3 kusy na účtenku, ~40 % s kartou, zákazník většinou z domovské prodejny (~15 % nakupuje jinde)
     assert 2.7 < ti["qty"].sum() / len(tx) < 3.3
     assert 0.35 < tx["customer_id"].notna().mean() < 0.45
     home = b.customers.set_index("customer_id")["home_store_id"]
     loyal = tx.dropna(subset=["customer_id"])
-    assert (home.loc[loyal["customer_id"]].to_numpy() == loyal["store_id"].to_numpy()).all()
+    assert 0.75 < (home.loc[loyal["customer_id"]].to_numpy() == loyal["store_id"].to_numpy()).mean() < 0.95
+    assert (ti["qty"] > 1).mean() > 0.15                                       # balení: víc kusů na řádku
 
 
 def test_expand_is_deterministic(small):
@@ -478,7 +481,9 @@ def test_nps_surveys(small, small_ds):
     assert nps["score"].between(0, 10).all() and nps["customer_id"].notna().all()
     assert 0.015 < len(nps) / tx["customer_id"].notna().sum() < 0.05           # ~3 % účtenek s kartou
     home = b.customers.set_index("customer_id")["home_store_id"]
-    assert (home.loc[nps["customer_id"]].to_numpy() == nps["store_id"].to_numpy()).all()
+    assert (home.loc[nps["customer_id"]].to_numpy() == nps["store_id"].to_numpy()).mean() > 0.75
+    on_receipts = set(zip(tx["customer_id"], tx["store_id"]))                 # dotazník jen po nákupu
+    assert all(k in on_receipts for k in zip(nps["customer_id"], nps["store_id"]))
     assert 7.0 < nps["score"].mean() < 9.0                                     # bez velkých výpadků
 
 
