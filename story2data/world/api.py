@@ -156,9 +156,12 @@ def weekly(run_id: str) -> list[dict]:
     conn = _conn(run_id)
     try:
         frames = []
+        first, last = spec.start.isoformat(), spec.end.isoformat()
         for t in spec.facts():
-            df = pd.read_sql_query(f"SELECT date(date, 'weekday 1', '-7 days') AS week, COUNT(*) AS n "
-                                   f'FROM "{t.name}" GROUP BY week', conn)
+            # jen celé týdny (po–ne) uvnitř období – neúplné okrajové týdny by vypadaly jako propad
+            df = pd.read_sql_query(f"SELECT date(date, '-6 days', 'weekday 1') AS week, COUNT(*) AS n "
+                                   f'FROM "{t.name}" GROUP BY week '
+                                   f"HAVING week >= '{first}' AND date(week, '+6 days') <= '{last}'", conn)
             df["table"] = t.name
             frames.append(df)
         return _records(pd.concat(frames, ignore_index=True)) if frames else []
@@ -193,7 +196,9 @@ def truth(run_id: str) -> dict:
     daily = pd.read_csv(d / "daily.csv")
     daily["week"] = pd.to_datetime(daily["date"]).dt.to_period("W-SUN").dt.start_time.dt.date.astype(str)
     agg = {c: "sum" for c in ("rows_actual", "rows_cf", "sum_actual", "sum_cf") if c in daily}
+    agg["date"] = "count"
     weekly = daily.groupby(["table", "week"], as_index=False).agg(agg)
+    weekly = weekly[weekly["date"] == 7].drop(columns="date")          # jen celé týdny
     if "metric" in daily:
         metric = daily.groupby("table")["metric"].first().to_dict()
         weekly["metric"] = weekly["table"].map(metric)

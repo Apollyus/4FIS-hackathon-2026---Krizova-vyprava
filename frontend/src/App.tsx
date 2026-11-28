@@ -2,7 +2,7 @@
 import { ActionIcon, AppShell, Badge, Burger, Group, Loader, Select, useComputedColorScheme, useMantineColorScheme } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
 import { useQuery } from '@tanstack/react-query'
-import { Bot, Database, FlaskConical, House, Moon, PenLine, Search, SearchCheck, Settings, Sun } from 'lucide-react'
+import { Bot, Database, FlaskConical, Globe, House, Moon, PenLine, Search, SearchCheck, Settings, Sun } from 'lucide-react'
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { Link, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 
@@ -13,6 +13,7 @@ import InvestigationPage from './pages/InvestigationPage.tsx'
 import LabPage from './pages/LabPage.tsx'
 import ScenarioPage from './pages/ScenarioPage.tsx'
 import SettingsPage from './pages/SettingsPage.tsx'
+import WorldPage from './pages/WorldPage.tsx'
 import { RunStateProvider, useRunState } from './RunState.tsx'
 import ErrorBoundary from './ErrorBoundary.tsx'
 import { Empty, ErrorNote } from './components/ui.tsx'
@@ -29,6 +30,7 @@ const NAV = [
   { to: '/investigation', label: 'Vyšetřování dat', icon: Search },
   { to: '/lab', label: 'Lab', icon: FlaskConical },
   { to: '/agent', label: 'Agent', icon: Bot },
+  { to: '/world', label: 'Libovolný obor', icon: Globe },
   { to: '/settings', label: 'Nastavení', icon: Settings },
 ]
 
@@ -141,6 +143,7 @@ function Shell() {
               <Routes>
                 <Route path="/" element={<HomePage />} />
                 <Route path="/scenario" element={<ScenarioPage />} />
+                <Route path="/world" element={<WorldPage />} />
                 <Route path="/data" element={<DataPage key={runId} />} />
                 <Route path="/investigation" element={<InvestigationPage key={runId} />} />
                 <Route path="/lab" element={<LabPage key={runId} />} />
