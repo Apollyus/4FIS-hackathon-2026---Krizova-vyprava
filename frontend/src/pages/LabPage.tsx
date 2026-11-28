@@ -14,6 +14,7 @@ import { EVENT_KINDS } from '../events.ts'
 import { dateLabel, decimal, fullWeeks, integer, money, pct, signedPct, thousands } from '../format.ts'
 import { runTime, scenarioLabel, useNames } from '../names.ts'
 import { scenarioDiff } from '../scenarioDiff.ts'
+import { outdatedSuffix } from '../components/Outdated.tsx'
 import { useRunState } from '../RunState.tsx'
 
 const metricValue = (name: string, v: number) =>
@@ -201,7 +202,7 @@ export default function LabPage() {
   const comparing = compared.length > 0
   const runLabel = (id: string) => {
     const meta = (runs.data ?? []).find((r) => r.run_id === id)
-    return meta ? `${scenarioLabel(meta.scenario_id)}, ${runTime(meta)}, kód ${id.split('-').pop()}` : id
+    return meta ? `${scenarioLabel(meta.scenario_id)}, ${runTime(meta)}, kód ${id.split('-').pop()}${outdatedSuffix(meta)}` : id
   }
   // režim přežije odchod ze stránky (po návratu na běžící křivku nemusíte znovu přepínat)
   const [mode, setModeState] = useState<'ab' | 'curve'>(() => lastMode)

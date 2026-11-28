@@ -21,7 +21,7 @@ import re
 import unicodedata
 from datetime import date
 
-from story2data.data.baseline import build_baseline
+from story2data.data.baseline import _TRADE, build_baseline
 from story2data.llm.client import LLMUnavailable, complete_json
 from story2data.scenario import Company, Scenario
 from story2data.types import Baseline, RunResult
@@ -234,9 +234,29 @@ def _setup_heuristic(text: str) -> dict:
     return out
 
 
-def _apply_setup(setup: dict, base: Scenario) -> Scenario:
-    """Setup (z LLM nebo heuristiky) -> nový base scénář. Ořízne meze a zajistí, že baseline jde postavit."""
-    comp = base.company.model_dump()
+def _merge_regions(old: list[dict] | None, new: list[dict]) -> list[dict]:
+    """Úprava větou: nové regiony a města přidat ke stávajícím (stejný název regionu = přidat jeho města)."""
+    out = [dict(r, store_cities=list(r["store_cities"])) for r in old or []]
+    for r in new:
+        same = next((x for x in out if _norm(x["name"]) == _norm(r["name"])), None)
+        if same:
+            same["store_cities"] += r["store_cities"]
+        else:
+            out.append(r)
+    return out
+
+
+def _apply_setup(setup: dict, base: Scenario, edit: bool = False) -> Scenario:
+    """Setup (z LLM nebo heuristiky) -> nový base scénář. Ořízne meze a zajistí, že baseline jde postavit.
+
+    edit=False (nový příběh): města, sortiment a dodavatele určuje JEN tento text; kontext z base
+    (předchozí příběh ve formuláři) se nedědí. edit=True (úprava větou): nový kontext se ke stávajícímu přidá.
+    Poznámky k rozhodnutím o firmě přidává do setup["notes"].
+    """
+    notes = setup.setdefault("notes", [])
+    # nový příběh: firma jen z textu + výchozí hodnoty (nic z předchozího příběhu ve formuláři);
+    # z base zůstává seed, období a obtížnost, pokud je text neurčí
+    comp = base.company.model_dump() if edit else Company().model_dump()
     for k in ("n_regions", "n_stores", "n_suppliers", "n_categories", "n_products", "n_customers"):
         if setup.get(k) is not None:
             comp[k] = _clamp(k, int(setup[k]))
@@ -251,16 +271,38 @@ def _apply_setup(setup: dict, base: Scenario) -> Scenario:
     for s in suppliers:                                  # co dodavatelé dodávají, musí firma prodávat
         categories += [c for c in s["categories"] if c not in categories]
     categories = list(dict.fromkeys(categories))[:_BOUNDS["n_categories"][1]]
-    if regions:
+    if regions and edit:
+        # „přidej prodejnu v Ostravě“: k současné síti, nic nezmenšovat
+        regions = _merge_regions(comp.get("regions"), regions)
         comp["regions"] = regions
-        comp["n_regions"] = max(comp["n_regions"], len(regions)) if setup.get("n_regions") else len(regions)
+        comp["n_regions"] = _clamp("n_regions", max(comp["n_regions"], len(regions)))
         comp["n_stores"] = max(comp["n_stores"], sum(len(r["store_cities"]) for r in regions))
-        if setup.get("n_stores") is None and all(r["store_cities"] for r in regions):
-            comp["n_stores"] = max(2, sum(len(r["store_cities"]) for r in regions))  # „jedna v Praze, jedna v Brně“
+    elif regions:
+        named = sum(len(r["store_cities"]) for r in regions)
+        # text vyjmenoval všechny prodejny („jedna v Praze, jedna v Brně“) -> síť jsou jen tato města;
+        # jinak je zmíněné město jen část sítě („20 prodejen, jedna z nich v Brně“) a síť se nezmenšuje
+        complete = all(r["store_cities"] for r in regions) and setup.get("n_stores") in (None, named)
+        comp["regions"] = regions
+        if setup.get("n_regions"):
+            comp["n_regions"] = max(comp["n_regions"], len(regions))
+        elif complete:
+            comp["n_regions"] = len(regions)
+        else:
+            comp["n_regions"] = max(comp["n_regions"], len(regions))
+            if comp["n_regions"] > len(regions):
+                notes.append(f"Text jmenuje {len(regions)} z {comp['n_regions']} regionů; ostatní doplněny z číselníku.")
+        comp["n_stores"] = max(comp["n_stores"], named)
+        if setup.get("n_stores") is None and complete:
+            comp["n_stores"] = max(2, named)
     if categories:
+        if edit:
+            categories = list(dict.fromkeys([*(comp.get("categories") or []), *categories]))
         comp["categories"] = categories
         comp["n_categories"] = _clamp("n_categories", max(comp["n_categories"], len(categories)))
     if suppliers:
+        if edit:
+            known = {_norm(s["name"]) for s in suppliers}
+            suppliers = [s for s in comp.get("suppliers") or [] if _norm(s["name"]) not in known] + suppliers
         comp["suppliers"] = suppliers
         comp["n_suppliers"] = _clamp("n_suppliers", max(comp["n_suppliers"], len(suppliers)))
     # soudržnost: aspoň 1 prodejna na region, aspoň 2 produkty na kategorii a 2 dodavatelé na kategorii
@@ -271,10 +313,13 @@ def _apply_setup(setup: dict, base: Scenario) -> Scenario:
     if comp.get("regions") and (len(comp["regions"]) > comp["n_regions"]
                                 or sum(len(r["store_cities"]) for r in comp["regions"]) > comp["n_stores"]):
         comp["regions"] = None
+        notes.append("Jmenovaná města se do nové velikosti sítě nevejdou; regiony a prodejny jsou z číselníku.")
     if comp.get("categories") and len(comp["categories"]) > comp["n_categories"]:
         comp["categories"] = None
+        notes.append("Jmenovaný sortiment se do nového počtu kategorií nevejde; kategorie jsou z katalogu.")
     if comp.get("suppliers") and len(comp["suppliers"]) > comp["n_suppliers"]:
         comp["suppliers"] = None
+        notes.append("Jmenovaní dodavatelé se do nového počtu dodavatelů nevejdou; dodavatelé jsou výchozí.")
     data = base.model_dump(mode="json")
     data["company"] = Company(**comp).model_dump(mode="json")
     if setup.get("period_days"):
@@ -421,15 +466,16 @@ def scenario_from_story(text: str, base: Scenario | None = None) -> Scenario:
         llm_ok = True
     except LLMUnavailable:
         setup, llm_ok = _setup_heuristic(text), False
-    sc = _apply_setup(setup, base)
+    sc = _apply_setup(setup, base)                      # nový příběh: kontext firmy jen z tohoto textu
     baseline = build_baseline(sc)
     if llm_ok:
         from story2data.llm.interpreter import interpret     # Michal; při výpadku LLM sám spadne na vzor
         sc = interpret(text, baseline, sc)
-        notes = [str(n) for n in setup.get("notes", [])] + list(sc.interpretation.notes)
-        sc.interpretation = sc.interpretation.model_copy(update={"notes": notes})
     else:
         sc = _events_heuristic(text, sc, baseline)
+    # poznámky k firmě (města, doplněné regiony…) v obou cestách, i bez LLM
+    notes = [str(n) for n in setup.get("notes", [])] + list(sc.interpretation.notes)
+    sc.interpretation = sc.interpretation.model_copy(update={"notes": notes})
     return sc
 
 
@@ -484,9 +530,61 @@ def _events_text(sc: Scenario) -> str:
 
 
 def _with_setup(setup: dict, current: Scenario) -> Scenario:
-    """_apply_setup, ale s ponecháním současných událostí (zatím bez kontroly – tu udělá krok událostí)."""
-    sc = _apply_setup(setup, current)
-    return sc.model_copy(update={"events": current.events})
+    """_apply_setup v režimu úpravy + současné události přesměrované na stejné dodavatele/regiony
+    v nové firmě (ID se po změně firmy, seedu nebo sortimentu můžou přeskupit)."""
+    sc = _apply_setup(setup, current, edit=True)
+    sc = sc.model_copy(update={"events": current.events})
+    return _follow_entities(current, sc, setup["notes"])
+
+
+def _supplier_profile(baseline: Baseline) -> dict[str, tuple[str, frozenset[str]]]:
+    """SUPxx -> (název, názvy kategorií, které opravdu dodává)."""
+    cat = dict(zip(baseline.categories["category_id"], baseline.categories["name"]))
+    supplied = baseline.products.groupby("supplier_id")["category_id"].apply(lambda s: frozenset(cat[c] for c in s))
+    return {sid: (name, supplied.get(sid, frozenset())) for sid, name in zip(baseline.suppliers["supplier_id"], baseline.suppliers["name"])}
+
+
+def _follow_entities(old: Scenario, new: Scenario, notes: list[str]) -> Scenario:
+    """Událost patří konkrétnímu dodavateli/regionu, ne číslu ID. Když změna firmy přeskupí, co kdo dodává
+    nebo kde je který region, přesune událost na dodavatele se stejným zbožím (případně stejným názvem)
+    a na region se stejným názvem. Co nejde dohledat, zůstane a dostane poznámku."""
+    if not old.events or old.company == new.company and old.seed == new.seed:
+        return new
+    b_old, b_new = build_baseline(old), build_baseline(new)
+    sup_old, sup_new = _supplier_profile(b_old), _supplier_profile(b_new)
+    reg_old = dict(zip(b_old.regions["region_id"], b_old.regions["name"]))
+    reg_new = {name: rid for rid, name in zip(b_new.regions["region_id"], b_new.regions["name"])}
+    events = []
+    for e in new.events:
+        ev = e.model_dump(mode="json")
+        p = ev["params"]
+        sid = p.get("supplier_id")
+        if ev["type"] == "supplier_delay" and sid in sup_old:
+            name, cats = sup_old[sid]
+            # hlavní zboží = kategorie, podle které se dodavatel jmenuje („Mlékárna a potraviny…“ -> Mléčné)
+            primary = next((c for c in cats if name.startswith(_TRADE.get(c, c))), None)
+            same_name = next((k for k, (n, _) in sup_new.items() if n == name), None)
+            best = same_name or max(sup_new, key=lambda k: (primary in sup_new[k][1], len(sup_new[k][1] & cats), k == sid))
+            if not sup_new[best][1] & cats:
+                notes.append(f"Dodavatel {sid} ({name}) ve změněné firmě nemá obdobu; událost zůstala na {sid}.")
+            elif best != sid:
+                p["supplier_id"] = best
+                notes.append(f"Zpoždění dodavatele přesunuto z {sid} na {best} ({sup_new[best][0]}): "
+                             f"po změně firmy dodává stejné zboží ({', '.join(sorted(cats & sup_new[best][1]))}).")
+            elif sup_new[sid][1] != cats:
+                notes.append(f"Dodavatel {sid} po změně firmy dodává {', '.join(sorted(sup_new[sid][1]))} "
+                             f"(dřív {', '.join(sorted(cats))}).")
+        rid = p.get("region_id")
+        if rid is not None and rid in reg_old:
+            target = reg_new.get(reg_old[rid])
+            if target is None:
+                notes.append(f"Region {reg_old[rid]} ve změněné firmě není; událost zůstala na {rid}.")
+            elif target != rid:
+                p["region_id"] = target
+                notes.append(f"{EVENT_LABEL[ev['type']].capitalize()}: region {reg_old[rid]} má po změně ID {target}.")
+        events.append(ev)
+    # jen události (období mohlo zkrátit; vypadnutí řeší až _repair_events / krok událostí)
+    return new.model_copy(update={"events": [type(new.events[0]).model_validate(ev) for ev in events]})
 
 
 def _repair_events(sc: Scenario, baseline: Baseline, notes: list[str]) -> list[dict]:
@@ -525,7 +623,7 @@ def _edit_heuristic(instruction: str, current: Scenario) -> Scenario:
     setup["company_name"] = None                     # heuristika by jméno hádala z uvozovek – při úpravě radši ne
     sc = _with_setup(setup, current)
     baseline = build_baseline(sc)
-    notes = ["Bez LLM: úprava rozpoznána jednoduchou heuristikou (čísla, klíčová slova)."]
+    notes = ["Bez LLM: úprava rozpoznána jednoduchou heuristikou (čísla, klíčová slova)."] + list(setup["notes"])
     events = _repair_events(sc, baseline, notes)
     t = _prep(instruction)
     kinds = [k for k in ("supplier_delay", "competitor_price_war", "marketing_campaign") if _has(t, _KW[k])]
@@ -579,7 +677,8 @@ def edit_scenario(instruction: str, current: Scenario) -> Scenario:
     sc = _with_setup(setup, current)
     baseline = build_baseline(sc)
     system = interp.build_system_prompt(baseline, sc) + "\n\n" + _EDIT_EVENTS_RULES
-    user = f"Současné události:\n{_events_text(current)}\n\nPokyn:\n{instruction}"
+    # události už přesměrované na dodavatele/regiony změněné firmy (stejné zboží, stejné město)
+    user = f"Současné události:\n{_events_text(sc)}\n\nPokyn:\n{instruction}"
     try:
         out = interp.complete_json(system, user, interp._OUTPUT_SCHEMA)
         try:

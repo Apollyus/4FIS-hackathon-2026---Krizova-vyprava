@@ -17,6 +17,7 @@ import { RunStateProvider, useRunState } from './RunState.tsx'
 import ErrorBoundary from './ErrorBoundary.tsx'
 import { Empty, ErrorNote } from './components/ui.tsx'
 import { DemoBanner, NoCaseYet, useDemo } from './components/Demo.tsx'
+import { OutdatedBanner, outdatedSuffix } from './components/Outdated.tsx'
 import { runTime, scenarioLabel } from './names.ts'
 import { api, setMockRun, USE_MOCK } from './api/client.ts'
 import { useGenerating, useLastGenerationFailed } from './generation.ts'
@@ -70,7 +71,7 @@ function Shell() {
   // mock umí vrátit stejný běh dvakrát a Select na duplicitě spadne
   const demo = useDemo()
   const isDemo = (id: string) => !!demo.data && id === demo.data.run_id
-  const options = [...new Map((runs.data ?? []).map((run) => [run.run_id, run])).values()].map((run) => ({ value: run.run_id, label: isDemo(run.run_id) ? `Ukázka: ${scenarioLabel(run.scenario_id)}` : `${scenarioLabel(run.scenario_id)}, ${runTime(run)}` }))
+  const options = [...new Map((runs.data ?? []).map((run) => [run.run_id, run])).values()].map((run) => ({ value: run.run_id, label: (isDemo(run.run_id) ? `Ukázka: ${scenarioLabel(run.scenario_id)}` : `${scenarioLabel(run.scenario_id)}, ${runTime(run)}`) + outdatedSuffix(run) }))
   const selectRun = (id: string | null) => { if (id) { setRunId(id); if (USE_MOCK) setMockRun(id) } }
   const generation = useGenerationBadge(location.pathname.startsWith('/scenario'))
   const needsRun = ['/data', '/investigation', '/lab'].some((path) => location.pathname.startsWith(path))
@@ -121,6 +122,7 @@ function Shell() {
           {runs.isError && <ErrorNote title="Backend neodpovídá, seznam běhů nelze načíst" error={runs.error} onRetry={() => void runs.refetch()} />}
           <ErrorBoundary resetKey={location.pathname + location.search}>
             {needsRun && runId && isDemo(runId) && <DemoBanner />}
+            {needsRun && runId && <OutdatedBanner runId={runId} />}
             {needsRun && !runId ? (
               <NoCaseYet hasRuns={(runs.data?.length ?? 0) > 0} />
             ) : (

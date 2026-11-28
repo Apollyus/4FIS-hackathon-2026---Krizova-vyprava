@@ -66,3 +66,17 @@ def test_end_to_end_demo_is_fast_and_consistent():
     res = run(Scenario.load("contracts/examples/supplier_delay.json"), force=True)
     assert time.time() - t < 10
     assert all(c.passed for c in res.checks)
+
+
+def test_data_version_keeps_old_runs_and_marks_them(monkeypatch):
+    """Změna generátoru: stejný scénář -> nové run_id (starý běh se nepřepíše) a starší běh je `outdated`."""
+    from story2data import config
+    from story2data.pipeline import with_version
+    s = Scenario.load("contracts/examples/supplier_delay.json")
+    old_id = s.run_id()
+    assert with_version({"run_id": old_id})["outdated"] is False          # dnešní běhy bez verze = verze 1
+    monkeypatch.setattr(config, "DATA_VERSION", 2)
+    assert s.run_id() != old_id
+    old = with_version({"run_id": old_id})
+    assert old["outdated"] is True and old["data_version"] == 1 and old["current_data_version"] == 2
+    assert with_version({"run_id": s.run_id(), "data_version": 2})["outdated"] is False
