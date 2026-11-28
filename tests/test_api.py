@@ -249,3 +249,13 @@ def test_unsimulable_scenario_is_422_not_500(monkeypatch):
     examples = client.get("/api/examples").json()
     r = client.post("/api/runs", json={"scenario": examples[0]})
     assert r.status_code == 422 and "REG3" in r.json()["detail"]
+
+
+def test_own_text_or_edit_is_own_story_not_the_example(monkeypatch):
+    """Formulář vyšel ze vzoru „Nic se nestalo“, uživatel napsal vlastní text: běh se nesmí jmenovat podle vzoru."""
+    monkeypatch.setenv("LLM_PROVIDER", "none")
+    example = next(e for e in client.get("/api/examples").json() if e["scenario_id"] == "no_event")
+    sc = client.post("/api/scenario/from-text", json={"text": "Síť 6 prodejen. Od dubna dodavatel mléka dodává pozdě.", "base": example}).json()
+    assert sc["scenario_id"] == "pribeh"
+    edited = client.post("/api/scenario/edit", json={"instruction": "30 prodejen", "scenario": example}).json()
+    assert edited["scenario_id"] == "pribeh"

@@ -212,7 +212,9 @@ def scenario_from_text(body: ScenarioTextIn) -> dict:
     from story2data.story import scenario_from_story
 
     try:
-        return to_json(scenario_from_story(body.text, body.base))
+        # vlastní text = vlastní příběh, i když formulář vyšel ze vzoru (jinak by běh nesl jméno vzoru)
+        base = body.base.model_copy(update={"scenario_id": "pribeh"}) if body.base else None
+        return to_json(scenario_from_story(body.text, base))
     except NotImplementedError as exc:
         raise unavailable(exc) from exc
     except (ValueError, TypeError) as exc:
@@ -227,7 +229,8 @@ def scenario_edit(body: ScenarioEditIn) -> dict:
     if not body.instruction.strip():
         raise HTTPException(422, "Napište, co se má změnit.")
     try:
-        return to_json(edit_scenario(body.instruction, body.scenario))
+        edited = edit_scenario(body.instruction, body.scenario)
+        return to_json(edited.model_copy(update={"scenario_id": "pribeh"}))   # upravený vzor už není vzor
     except NotImplementedError as exc:
         raise unavailable(exc) from exc
     except (ValueError, TypeError) as exc:
