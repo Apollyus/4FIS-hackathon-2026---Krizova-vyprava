@@ -71,6 +71,14 @@ def examples() -> list[dict]:
     return [_spec_dump(s) for s in interpret.examples()]
 
 
+@router.post("/classify")
+def classify(body: TextIn) -> dict:
+    """Síť prodejen (hotový model), nebo jiný obor (obecný svět)? Volá to „Z pár vět“ před generováním."""
+    if not body.text.strip():
+        raise HTTPException(422, "Napište, o jakou firmu jde.")
+    return interpret.classify(body.text)
+
+
 @router.post("/interpret")
 def from_text(body: TextIn) -> dict:
     if not body.text.strip():

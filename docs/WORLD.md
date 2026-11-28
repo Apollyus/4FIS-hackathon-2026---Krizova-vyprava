@@ -2,10 +2,14 @@
 
 Maloobchodní simulace (`story2data/engine`, `scenario.py`) umí jednu firmu: síť prodejen se zásobami a účtenkami.
 **Obecný svět** (`story2data/world/`) si datový model navrhuje sám podle popisu – posilovna, e-shop, autoservis,
-knihovna, škola… V UI je součástí původního toku: **Scénář → režim „Jiný obor“** (popis → datový model → úprava → data),
-hotový svět se vybírá ve stejném výběru případu nahoře (skupina „Jiný obor“, v URL `?run=world:<run_id>`) a zobrazí se
+knihovna, škola… V UI nemá vlastní režim: **Scénář → „Z pár vět“** je jedno pole pro všechno. Aplikace nejdřív
+zavolá `POST /api/world/classify` (jednoznačné texty podle slov, sporné rozhodne LLM, bez LLM síť prodejen) a podle
+oboru pustí buď hotový model sítě prodejen, nebo obecný svět (návrh modelu → data → rovnou stránka Data).
+**Krok po kroku** pak upravuje to, co vzniklo naposledy (u jiného oboru datový model větou nebo v JSON).
+Hotový svět se vybírá ve stejném výběru případu nahoře (skupina „Jiný obor“, v URL `?run=world:<run_id>`) a zobrazí se
 na stránce **Data** (model, kontroly, průběh, tabulky, SQL, export, odhalení pravdy). Vyšetřování, Lab a Agent zatím
-umí jen síť prodejen a u světa to řeknou. Když „Z pár vět“ nepochopí celé zadání, nabídne „Zkusit jako jiný obor“.
+umí jen síť prodejen a u světa to řeknou. Když klasifikace text omylem pošle do sítě prodejen a ta mu nerozumí celému,
+nabídne „Navrhnout vlastní datový model“.
 V API je prefix `/api/world`, běhy žijí v `runs/world/`.
 
 ```

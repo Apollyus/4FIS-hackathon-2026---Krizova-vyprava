@@ -115,3 +115,14 @@ def test_world_api_end_to_end(runs):
     assert truth["weekly"] and truth["causes"] == ["ppl_outage_switch", "ppl_outage_cancel"]
     assert c.get(f"/api/world/runs/{rid}/export.zip").status_code == 200
     assert c.get("/api/world/runs/../../etc/tables").status_code == 404
+
+
+@pytest.mark.parametrize("text, retail", [
+    ("Síť 20 prodejen v 5 regionech, od května dodavatel mléka dodává pozdě.", True),
+    ("12 prodejen ve 4 regionech, od března konkurence v Brně zlevní o 15 %.", True),
+    ("Síť posiloven ve 4 městech, od září zdražila permanentka.", False),
+    ("E-shop s elektronikou, od října se prodloužila doprava zásilek.", False),
+])
+def test_classify_without_llm(text, retail, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "none")
+    assert interpret.classify(text)["retail"] is retail

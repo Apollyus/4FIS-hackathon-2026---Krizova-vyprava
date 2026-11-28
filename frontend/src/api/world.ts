@@ -75,6 +75,7 @@ const enc = encodeURIComponent
 
 export const worldApi = {
   examples: () => http<WorldSpec[]>('/examples'),
+  classify: (text: string) => post<{ retail: boolean; domain: string; source: string }>('/classify', { text }),
   interpret: (text: string) => post<WorldSpec>('/interpret', { text }),
   edit: (instruction: string, spec: WorldSpec) => post<WorldSpec>('/edit', { instruction, spec }),
   validate: (spec: WorldSpec) => post<{ problems: string[]; expected_rows: Record<string, number> }>('/validate', { spec }),
