@@ -8,7 +8,7 @@ vidět ve věcných a časových souvislostech. Pak ho z dat zpětně odhalíme 
 detekcí bodu zlomu, nebo AI agentem přes MCP – a porovnáme s pravdou. Protože jde o simulaci,
 známe i **kontrafaktuál**: jak by svět vypadal, kdyby se událost nestala.
 
-Zadání FIS: [`docs/ZADANI_FIS.md`](docs/ZADANI_FIS.md) · Rozhodnutí a scope: [`docs/PLAN.md`](docs/PLAN.md) · Rozhraní: [`docs/CONTRACT.md`](docs/CONTRACT.md) · Demo: [`docs/DEMO.md`](docs/DEMO.md) · Libovolný obor: [`docs/WORLD.md`](docs/WORLD.md)
+Zadání FIS: [`docs/ZADANI_FIS.md`](docs/ZADANI_FIS.md) · Rozhodnutí a scope: [`docs/PLAN.md`](docs/PLAN.md) · Rozhraní: [`docs/CONTRACT.md`](docs/CONTRACT.md) · Demo: [`docs/DEMO.md`](docs/DEMO.md) · Jiný obor: [`docs/WORLD.md`](docs/WORLD.md)
 
 ## Tým a role
 

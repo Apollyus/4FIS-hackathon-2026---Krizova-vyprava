@@ -52,6 +52,11 @@ export interface WorldTruth {
 }
 export type Row = Record<string, string | number | null>
 
+/** Běh obecného světa ve výběru případu (URL ?run=world:<id>), aby se nepletl s běhy sítě prodejen. */
+export const WORLD_PREFIX = 'world:'
+export const worldRunId = (runId: string) => (runId.startsWith(WORLD_PREFIX) ? runId.slice(WORLD_PREFIX.length) : null)
+
+
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api/world${path}`, { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers } })
   if (!res.ok) {
