@@ -128,11 +128,12 @@ _SETUP_SCHEMA = {
             "type": "object",
             "properties": {"name": {"type": "string"}, "categories": {"type": "array", "items": {"type": "string"}}},
             "required": ["name", "categories"], "additionalProperties": False}}, {"type": "null"}]},
+        "unsupported": {"type": "array", "items": {"type": "string"}},
         "notes": {"type": "array", "items": {"type": "string"}},
     },
     "required": ["n_regions", "n_stores", "n_suppliers", "n_categories", "n_products", "n_customers",
                  "period_days", "seed", "company_name", "period_start", "difficulty",
-                 "regions", "categories", "suppliers", "notes"],
+                 "regions", "categories", "suppliers", "unsupported", "notes"],
     "additionalProperties": False,
 }
 
@@ -154,6 +155,7 @@ Co v textu není, nastav na null (doplní se výchozí hodnoty). Nevymýšlej č
   Kategorie dodavatelů zahrň i do categories. Jinak null.
 - Počty musí sedět s kontextem: n_regions >= počet regions, n_stores >= součet store_cities, n_suppliers >=
   počet suppliers, n_categories >= počet categories. Uvádí-li text počet, ten má přednost.
+- unsupported: krátké citace částí popisu firmy, které simulace neumí (sortiment mimo katalog…); jinak [].
 - notes: krátké poznámky česky k tomu, co jsi převedl (např. „Brno zařazeno do regionu Jižní Morava“).
 
 Číselník regionů (region: města): {regions}
@@ -257,6 +259,7 @@ def _apply_setup(setup: dict, base: Scenario, edit: bool = False) -> Scenario:
     Poznámky k rozhodnutím o firmě přidává do setup["notes"].
     """
     notes = setup.setdefault("notes", [])
+    setup["unsupported"] = [str(x) for x in setup.get("unsupported") or []]
     # nový příběh: firma jen z textu + výchozí hodnoty (nic z předchozího příběhu ve formuláři);
     # z base zůstává seed, období a obtížnost, pokud je text neurčí
     comp = base.company.model_dump() if edit else Company().model_dump()
@@ -285,11 +288,16 @@ def _apply_setup(setup: dict, base: Scenario, edit: bool = False) -> Scenario:
         notes.append(f"Sortiment mimo katalog simulace vynechán: {', '.join(unknown)}.")
         setup.setdefault("unsupported", []).extend(f"sortiment „{c}“" for c in unknown)
     if regions and edit:
-        # „přidej prodejnu v Ostravě“: k současné síti, nic nezmenšovat
-        regions = _merge_regions(comp.get("regions"), regions)
+        # „přidej prodejnu v Ostravě“ = celá současná síť (každá prodejna se svým městem) + nové prodejny;
+        # jinak by se nová prodejna jen přeznačila na už existující prodejnu ve stejném městě
+        current = build_baseline(base)
+        by_region = current.stores.groupby("region_id")["city"].apply(list).to_dict()
+        network = [{"name": name, "store_cities": list(by_region.get(rid, []))}
+                   for rid, name in zip(current.regions["region_id"], current.regions["name"])]
+        regions = _merge_regions(network, regions)
         comp["regions"] = regions
-        comp["n_regions"] = _clamp("n_regions", max(comp["n_regions"], len(regions)))
-        comp["n_stores"] = max(comp["n_stores"], sum(len(r["store_cities"]) for r in regions))
+        comp["n_regions"] = _clamp("n_regions", len(regions))
+        comp["n_stores"] = _clamp("n_stores", sum(len(r["store_cities"]) for r in regions))
     elif regions:
         named = sum(len(r["store_cities"]) for r in regions)
         if setup.get("n_stores") is not None and int(setup["n_stores"]) < named:
@@ -498,7 +506,7 @@ def scenario_from_story(text: str, base: Scenario | None = None) -> Scenario:
 
 def _with_setup_unsupported(sc: Scenario, setup: dict) -> Scenario:
     """Co ze zadání firmy simulace neumí (např. sortiment mimo katalog) -> unsupported_parts, status nejvýš partial."""
-    extra = [str(x) for x in setup.get("unsupported", [])]
+    extra = [str(x) for x in setup.get("unsupported") or []]
     if not extra:
         return sc
     status = "partial" if sc.interpretation.status == "supported" else sc.interpretation.status
@@ -530,7 +538,17 @@ Relativní pokyny přepočítej ze současné hodnoty („dvakrát víc prodejen
 - n_regions 1–8, n_stores 2–60, n_suppliers 2–30, n_categories 3–20, n_products 20–1000, n_customers 100–200000
 - period_start YYYY-MM-DD = začátek sledovaného období; period_days 28–730 („půl roku“ = 182, „rok“ = 365)
 - difficulty easy | medium | hard; seed = číslo náhody
-- notes: jedna krátká poznámka česky ke každé změněné hodnotě; o událostech ani o tom, co se nemění, nepiš nic."""
+- regions: jen když pokyn PŘIDÁVÁ prodejny ve městech („přidej prodejnu v Ostravě“ -> [{{"name": "Severní Morava",
+  "store_cities": ["Ostrava"]}}]). Uveď JEN nové prodejny (ke stávajícím se přidají) a n_stores zvyš o jejich počet.
+- suppliers: jen když pokyn jmenuje dodavatele nebo mění, co dodává (název přesně jako v současném nastavení,
+  categories z katalogu). Stejný název = úprava stávajícího dodavatele.
+- categories: jen když pokyn přidává sortiment, názvy výhradně z katalogu.
+- unsupported: co z pokynu o firmě simulace neumí (např. odebrat konkrétní prodejnu nebo město, sortiment mimo
+  katalog) jako krátké citace; jinak [].
+- notes: jedna krátká poznámka česky ke každé změněné hodnotě; o událostech ani o tom, co se nemění, nepiš nic.
+
+Číselník regionů (region: města): {regions}
+Katalog kategorií: {categories}"""
 
 _EDIT_EVENTS_RULES = """\
 REŽIM ÚPRAVY: Dostaneš současné události scénáře a pokyn uživatele. Vrať KOMPLETNÍ nový seznam událostí:
@@ -545,11 +563,25 @@ REŽIM ÚPRAVY: Dostaneš současné události scénáře a pokyn uživatele. Vr
   nepiš nic o firmě/období ani o událostech, které zůstaly beze změny. Bez změny událostí = prázdné notes."""
 
 
+def _edit_setup_system() -> str:
+    from story2data.data.baseline import _CATEGORIES, _REGIONS
+    regions = "; ".join(f"{name}: {', '.join(cities)}" for name, cities in _REGIONS)
+    return _EDIT_SETUP_SYSTEM.format(regions=regions, categories=", ".join(c[0] for c in _CATEGORIES))
+
+
 def _settings_text(sc: Scenario) -> str:
+    """Současný stav pro LLM úpravu: počty i skutečná síť (města prodejen, sortiment, kdo co dodává)."""
     c, p = sc.company, sc.period
+    b = build_baseline(sc)
+    cities = b.stores.groupby("region_id")["city"].apply(list).to_dict()
+    regions = "; ".join(f"{name} ({', '.join(cities.get(rid, []))})" for rid, name in zip(b.regions["region_id"], b.regions["name"]))
+    supplied = {sid: ", ".join(sorted(cats)) for sid, (_, cats) in _supplier_profile(b).items()}
+    suppliers = "; ".join(f"{name} ({supplied[sid]})" for sid, name in zip(b.suppliers["supplier_id"], b.suppliers["name"]))
     return (f"firma „{c.name}“, regionů {c.n_regions}, prodejen {c.n_stores}, dodavatelů {c.n_suppliers}, "
             f"kategorií {c.n_categories}, produktů {c.n_products}, zákazníků {c.n_customers}; "
-            f"období od {p.start.isoformat()}, {p.days} dní; obtížnost {sc.difficulty}; seed {sc.seed}")
+            f"období od {p.start.isoformat()}, {p.days} dní; obtížnost {sc.difficulty}; seed {sc.seed}\n"
+            f"regiony a města prodejen: {regions}\nsortiment: {', '.join(b.categories['name'])}\n"
+            f"dodavatelé (co dodávají): {suppliers}")
 
 
 def _events_text(sc: Scenario) -> str:
@@ -698,7 +730,7 @@ def edit_scenario(instruction: str, current: Scenario) -> Scenario:
 
     instruction = instruction.strip()
     try:
-        setup = complete_json(_EDIT_SETUP_SYSTEM,
+        setup = complete_json(_edit_setup_system(),
                               f"Současné nastavení: {_settings_text(current)}\n\nPokyn:\n{instruction}", _SETUP_SCHEMA)
     except LLMUnavailable:
         return _edit_heuristic(instruction, current)

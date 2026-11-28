@@ -69,7 +69,7 @@ export const api = {
   aiChart: (id: string, question: string): Promise<ChartResult> =>
     USE_MOCK ? mocks.aiChart(question) : post(`/runs/${encodeURIComponent(id)}/chart`, { question }),
   blind: (): Promise<BlindRun[]> => (USE_MOCK ? mocks.blind() : http('/blind')),
-  run: (id: string): Promise<{ meta: RunMeta; scenario: Scenario; checks: RunResult['checks'] }> =>
+  run: (id: string): Promise<{ meta: RunMeta; scenario: Scenario; checks: RunResult['checks']; interpretations?: (Scenario['interpretation'] & { at?: string })[] }> =>
     USE_MOCK ? mocks.run(id) : http(`/runs/${encodeURIComponent(id)}`),
   schema: (): Promise<Record<string, SchemaTable>> => (USE_MOCK ? mocks.schema() : http('/schema')),
   tables: (id: string): Promise<TableInfo[]> => (USE_MOCK ? mocks.tables() : http(`/runs/${encodeURIComponent(id)}/tables`)),

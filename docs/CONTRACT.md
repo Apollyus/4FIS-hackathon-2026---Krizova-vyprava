@@ -35,6 +35,8 @@ REST API (David, story2data/api/main.py) volá jen funkce z §7  ──▶  Reac
 | `marketing_campaign` | `traffic_uplift_pct`, volitelně `region_id` | `traffic_mult` | MUST (jednoduchá, typicky decoy) |
 
 - `Scenario.counterfactual()` = stejný scénář bez `cause` eventů. `Scenario.run_id()` = `<scenario_id>-s<seed>-<hash8>` (deterministické → cache).
+- **Měřítko `scale`** (demo/full) data zatím nemění, proto se do hashe počítá vždy jako `demo` (jeden svět = jedno `run_id`). Až začne data ovlivňovat, odstranit normalizaci v `Scenario.content_hash` a zvýšit `DATA_VERSION`.
+- **Více zadání, jeden svět:** když `pipeline.run` vrátí běh z cache pro jiný text příběhu, data zůstanou, `scenario.json` dostane poslední `interpretation` a celá historie je v `runs/<id>/interpretations.json` (`/api/runs/{id}` ji vrací jako `interpretations`).
 - **Verze generátoru `config.DATA_VERSION`**: kdo změní, co ze stejného scénáře vznikne (baseline, engine, rozpad na účtenky, šablony…), zvýší ji o 1. Od verze 2 je v hashi, takže stejný scénář dostane nové `run_id` a starší běh zůstane uložený beze změny. `meta.json` nese `data_version`; `/api/runs` a `/api/runs/{id}` vrací i `outdated` a UI starší běh označí („zastaralý“, s nabídkou vytvořit ho znovu).
 - `interpretation.status` = `supported | partial | unsupported`. UI ho musí ukázat.
 
