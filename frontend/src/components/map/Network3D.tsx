@@ -2,8 +2,7 @@
 import { forceCenter, forceLink, forceManyBody, forceSimulation, forceCollide } from 'd3-force-3d'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { DataGraph, GraphNode } from '../../api/types.ts'
-import { money } from '../../format.ts'
-import { colorOf, MAP_BACKGROUND, neighbours, TYPE_LABEL } from './model.ts'
+import { colorOf, MAP_BACKGROUND, neighbours, typeLabel, valueText } from './model.ts'
 
 type Placed = GraphNode & { x: number; y: number; z: number; radius: number; color: string }
 type Drawn = { node: Placed; sx: number; sy: number; scale: number; depth: number }
@@ -16,6 +15,7 @@ const LINKS = {
   product_supplier: { distance: 90, strength: 0.12, alpha: 0.07 },
   store_region: { distance: 40, strength: 0.9, alpha: 0.35 },
   store_category: { distance: 190, strength: 0.012, alpha: 0 }, // 96 čar by síť zahltilo; ukážou se u vybraného uzlu
+  region_category: { distance: 170, strength: 0.03, alpha: 0.1 }, // svět z jiného oboru: pobočka – kategorie
 }
 const FOCAL = 1300 // vzdálenost kamery; větší = slabší perspektiva
 const START = { yaw: 0.6, pitch: -0.25, zoom: 1 }
@@ -210,7 +210,7 @@ export default function Network3D({ graph, selected, onSelect }: { graph: DataGr
       {hover && (
         <div className="map-tooltip" style={{ left: hover.x + 14, top: hover.y + 14 }}>
           <b>{hover.node.name}</b>
-          <span>{TYPE_LABEL[hover.node.type]}, tržby {money(hover.node.revenue)}</span>
+          <span>{typeLabel(graph, hover.node.type)}, {valueText(graph, hover.node.revenue)}</span>
         </div>
       )}
       <div className="map-help">Tažením otáčíte, kolečkem přibližujete, kliknutím vyberete. Dvojklik vrátí výchozí pohled.</div>

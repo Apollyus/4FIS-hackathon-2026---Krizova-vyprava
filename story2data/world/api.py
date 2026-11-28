@@ -34,6 +34,10 @@ class RunIn(BaseModel):
     force: bool = False
 
 
+class QuestionIn(BaseModel):
+    question: str
+
+
 class SqlIn(BaseModel):
     query: str
 
@@ -234,7 +238,90 @@ def truth(run_id: str) -> dict:
     num = [c for c in weekly.columns if c not in ("table", "week", "metric")]
     weekly[num] = weekly[num].fillna(0)
     gt["weekly"] = _records(weekly)
+    # tvar GroundTruth sítě prodejen (eventAreas, Vyhodnotit analýzu)
+    from story2data.world import analytics
+    gt["events"] = analytics.truth_events(_spec_of(run_id))
+    gt["propagation"] = []
     return gt
+
+
+# ---------------------------------------------------------------- analytika ve tvaru sítě prodejen
+# (stránky Průzkum dat a Mapa zobrazí svět stejnými komponentami; frontend sem posílá běhy „world:…“)
+def _analysis(run_id: str, fn):
+    from story2data.world import analytics
+    spec = _spec_of(run_id)
+    conn = _conn(run_id)
+    try:
+        return fn(analytics, spec, conn)
+    finally:
+        conn.close()
+
+
+@router.get("/runs/{run_id}/labels")
+def analysis_labels(run_id: str) -> dict:
+    return _analysis(run_id, lambda a, spec, conn: a.labels(spec, conn))
+
+
+@router.get("/runs/{run_id}/names")
+def entity_names(run_id: str) -> dict:
+    return _analysis(run_id, lambda a, spec, conn: a.names(spec, conn))
+
+
+@router.get("/runs/{run_id}/investigate")
+def investigate(run_id: str) -> dict:
+    return _analysis(run_id, lambda a, spec, conn: a.investigate(spec, conn))
+
+
+@router.get("/runs/{run_id}/decompose")
+def decompose(run_id: str, by: str = "total") -> list[dict]:
+    try:
+        return _analysis(run_id, lambda a, spec, conn: a.decompose(spec, conn, by))
+    except KeyError as exc:
+        raise HTTPException(422, f"Neznámé členění: {by}") from exc
+
+
+@router.get("/runs/{run_id}/graph")
+def graph(run_id: str) -> dict:
+    return _analysis(run_id, lambda a, spec, conn: a.graph(spec, conn))
+
+
+@router.get("/runs/{run_id}/views")
+def role_list(run_id: str) -> list[dict]:
+    """Stejný tvar jako GET /api/views: u světa jedna role „Přehled“."""
+    specs = _analysis(run_id, lambda a, spec, conn: a.view_specs(spec, conn))
+    return [{"role": "overview", "label": "Přehled", "charts": [{"id": v["id"], "title": v["title"]} for v in specs]}]
+
+
+@router.get("/runs/{run_id}/views/{role}")
+def role_views(run_id: str, role: str) -> list[dict]:
+    if role != "overview":
+        raise HTTPException(404, f"Neznámá role: {role}")
+    return _analysis(run_id, lambda a, spec, conn: a.views(spec, conn))
+
+
+@router.post("/runs/{run_id}/chart")
+def ai_chart(run_id: str, body: QuestionIn) -> dict:
+    from story2data.llm.charts import ChartError, chart_from_text
+    from story2data.llm.client import LLMUnavailable
+    if not body.question.strip():
+        raise HTTPException(422, "Napište, jaký graf chcete vidět.")
+    try:
+        return _analysis(run_id, lambda a, spec, conn: chart_from_text(body.question, conn, a.schema_text(spec, conn), spec.domain))
+    except LLMUnavailable as exc:
+        raise HTTPException(503, f"AI teď není dostupná ({exc}). Použijte přednastavené pohledy.") from exc
+    except ChartError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/runs/{run_id}/counterfactual")
+def counterfactual(run_id: str) -> list[dict]:
+    from story2data.world import analytics
+    spec = _spec_of(run_id)
+    try:
+        daily = pd.read_csv(pipeline.run_path(run_id) / "_truth" / "daily.csv")
+    except (FileNotFoundError, OSError) as exc:
+        raise HTTPException(404, f"Pravda běhu {run_id} neexistuje") from exc
+    return analytics.counterfactual(spec, daily)
 
 
 @router.get("/runs/{run_id}/export.zip")

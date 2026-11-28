@@ -5,12 +5,16 @@ import { api } from './api/client.ts'
 import type { RunMeta } from './api/types.ts'
 import { longDate } from './format.ts'
 import { SCENARIO_LABEL } from './labels.ts'
+import { worldApi, worldRunId } from './api/world.ts'
+import { useAnalysisLabels } from './analysisLabels.ts'
 
 const SOURCES = [['suppliers', 'supplier_id'], ['regions', 'region_id'], ['categories', 'category_id'], ['stores', 'store_id'], ['marketing_campaigns', 'campaign_id']] as const
 
 /** Názvy entit jednoho běhu z jeho vlastních číselníků (ID -> název). Stejné ID může mít v jiném běhu
  *  (jiná firma) jiný název, proto se názvy berou vždy z běhu, ke kterému ID patří. */
 export async function fetchNames(runId: string): Promise<Record<string, string>> {
+  const world = worldRunId(runId)
+  if (world) return worldApi.names(world)            // svět z jiného oboru: názvy z jeho kmenových tabulek
   const map: Record<string, string> = {}
   await Promise.all(SOURCES.map(async ([table, key]) => {
     for (const row of await api.tableRows(runId, table, 200, 0)) {
@@ -28,13 +32,15 @@ export const namesQuery = (runId: string) => ({ queryKey: ['names', runId], quer
 export function useNames(runId: string) {
   const query = useQuery(namesQuery(runId))
   const map = query.data
+  const labels = useAnalysisLabels(runId)
   const name = useCallback((id: string) => nameFrom(map)(id), [map])
   /** Věta z analytiky: ISO datumy česky a za každé ID doplní název. */
   const sentence = useCallback((text: string) => text
     .replace(/\+999 % oproti normálu/g, 'mnohonásobně nad běžným stavem')
     .replace(/\d{4}-\d{2}-\d{2}/g, (date) => longDate(date))
     .replace(/\b(?:SUP\d{2}|REG\d|CAT\d{2}|ST\d{2})\b/g, (id) => (map?.[id] ? `${id} (${map[id]})` : id)), [map])
-  return useMemo(() => ({ name, sentence }), [name, sentence])
+  /** labels = co je metrika, skupiny a stopy (síť prodejen pevně, svět z jiného oboru podle modelu) */
+  return useMemo(() => ({ name, sentence, labels }), [name, sentence, labels])
 }
 
 export { SCENARIO_LABEL }   // jeden zdroj: labels.ts

@@ -129,3 +129,51 @@ def test_world_api_end_to_end(runs):
 def test_classify_without_llm(text, retail, monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "none")
     assert interpret.classify(text)["retail"] is retail
+
+
+def test_world_analysis_has_retail_shapes_and_finds_cause(runs):
+    """Průzkum dat a Mapa u světa: stejné tvary jako u sítě prodejen; e-shop: výpadek PPL v dubnu."""
+    from fastapi.testclient import TestClient
+
+    from story2data.api.main import app
+    c = TestClient(app)
+    rid = run(_load("eshop"), force=True)["meta"]["run_id"]
+    base = f"/api/world/runs/{rid}"
+    labels = c.get(f"{base}/labels").json()
+    assert labels["groups"] and labels["metric"]
+    inv = c.get(f"{base}/investigate").json()
+    assert set(inv) == {"symptom", "localized", "mechanisms", "hypotheses", "series"}
+    assert all({"cause", "entity", "support", "against", "score"} <= set(h) for h in inv["hypotheses"])
+    dec = c.get(f"{base}/decompose", params={"by": labels["groups"][0]["value"]}).json()
+    assert dec and {"period", "group", "revenue", "visitors", "conversion", "avg_basket"} <= set(dec[0])
+    assert c.get(f"{base}/decompose", params={"by": "nic"}).status_code == 422
+    truth = c.get(f"{base}/truth").json()
+    assert {e["event_id"] for e in truth["events"] if e["role"] == "cause"} == set(truth["causes"])
+    cf = c.get(f"{base}/counterfactual").json()
+    assert cf and {"date", "revenue_actual", "revenue_cf"} <= set(cf[0])
+    graph = c.get(f"{base}/graph").json()
+    assert graph["nodes"] and {n["type"] for n in graph["nodes"]} <= {"region", "store", "category", "supplier", "product"}
+    views = c.get(f"{base}/views/overview").json()
+    assert views and not any(v["error"] for v in views)
+    assert c.get(f"{base}/names").json()
+
+
+def test_world_analysis_does_not_read_effects():
+    """Analýza (bez truth/counterfactual) nesmí záviset na efektech: stejná data, jiné popisky efektů -> stejný výsledek."""
+    import sqlite3
+    import tempfile
+    from pathlib import Path
+
+    from story2data.world import analytics
+    from story2data.world.pipeline import _write_sqlite
+    spec = _load("posilovna")
+    tables = generate(spec).tables
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / "x.sqlite"
+        _write_sqlite(path, tables)
+        conn = sqlite3.connect(path)
+        a = analytics.investigate(spec, conn)
+        hidden = spec.model_copy(update={"effects": []})
+        b = analytics.investigate(hidden, conn)
+        conn.close()
+    assert a == b

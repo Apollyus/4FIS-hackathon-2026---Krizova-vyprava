@@ -3,7 +3,7 @@ import { Accordion } from '@mantine/core'
 import { Check, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 import type { Findings, Hypothesis } from '../api/types.ts'
-import { causeLabel, longDate, signedPct } from '../format.ts'
+import { longDate, signedPct } from '../format.ts'
 import type { useNames } from '../names.ts'
 import { Panel, Tag } from './ui.tsx'
 
@@ -17,6 +17,7 @@ const METRIC_LABEL: Record<string, string> = { revenue: 'tržby', visitors: 'ná
 
 /** Kdy se v datech objevila první stopa dané příčiny. */
 export function detectedDate(finding: Findings, hypothesis?: Hypothesis) {
+  if (hypothesis?.date) return hypothesis.date      // svět z jiného oboru: hypotéza nese datum svého zlomu
   const primary = hypothesis && PRIMARY_TRACE[hypothesis.cause]
   return finding.mechanisms.find((m) => m.group === hypothesis?.entity && m.metric === primary)?.date
     ?? finding.mechanisms.find((m) => m.group === hypothesis?.entity)?.date
@@ -47,7 +48,7 @@ function Evidence({ hypothesis, names }: { hypothesis: Hypothesis; names: Names 
   )
 }
 
-const hypothesisTitle = (h: Hypothesis, names: Names) => `${causeLabel(h.cause)}${h.entity ? `: ${names.name(h.entity)}` : ''}`
+const hypothesisTitle = (h: Hypothesis, names: Names) => `${names.labels.causeLabel(h.cause)}${h.entity ? `: ${names.name(h.entity)}` : ''}`
 
 /** Hlavní závěr, případné souběžné příčiny a zbytek prověřených hypotéz. */
 function split(finding: Findings) {
@@ -102,7 +103,7 @@ export default function Verdict({ finding, names }: { finding: Findings; names: 
               <span className="hint">Nalezené příčiny ({causes.length}):</span>
               {causes.map((h, i) => (
                 <button type="button" className="pill" key={`${h.cause}-${h.entity}`} aria-pressed={h === top} onClick={() => setPicked(i)}>
-                  {causeLabel(h.cause)}: {h.entity ? names.name(h.entity) : ''}
+                  {names.labels.causeLabel(h.cause)}: {h.entity ? names.name(h.entity) : ''}
                 </button>
               ))}
             </div>
@@ -114,18 +115,18 @@ export default function Verdict({ finding, names }: { finding: Findings; names: 
         </div>
         <dl className="facts" style={{ margin: 0 }}>
           <div className="fact">
-            <dt>{nothing ? 'Zlom v celkových tržbách' : 'První stopa v datech'}</dt>
+            <dt>{nothing ? (names.labels.world ? `Zlom v hlavní metrice (${names.labels.metric.toLowerCase()})` : 'Zlom v celkových tržbách') : 'První stopa v datech'}</dt>
             <dd>{since ? longDate(since) : 'nenalezen'}</dd>
           </div>
           <div className="fact">
-            <dt>Celkové tržby</dt>
+            <dt>{names.labels.world ? `${names.labels.metric} celkem` : 'Celkové tržby'}</dt>
             <dd>{symptom ? signedPct(symptom.magnitude_pct) : 'bez trvalého zlomu'}
               {symptom && <small>zlom {longDate(symptom.date)}</small>}</dd>
           </div>
           {local && (
             <div className="fact">
               <dt>Zasažené místo ({local.group})</dt>
-              <dd>{signedPct(local.magnitude_pct)}<small>{METRIC_LABEL[local.metric] ?? local.metric} · {names.name(local.group)}, od {longDate(local.date)}</small></dd>
+              <dd>{signedPct(local.magnitude_pct)}<small>{names.labels.world ? names.labels.metricLabel(local.metric) : METRIC_LABEL[local.metric] ?? local.metric} · {names.name(local.group)}, od {longDate(local.date)}</small></dd>
             </div>
           )}
         </dl>

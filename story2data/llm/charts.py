@@ -83,9 +83,29 @@ def _check(out: dict, rows: list[dict]) -> None:
         raise ChartError("graf nemá žádnou metriku y")
 
 
-def chart_from_text(question: str, conn: sqlite3.Connection) -> dict:
-    """Vrátí {id, title, description, chart_type, sql, x, y, series, y_label, rows, error}."""
-    system = _SYSTEM.format(schema=_schema_text())
+_WORLD_SYSTEM = """Jsi datový analytik firmy z oboru: {domain}. Z požadavku uživatele (česky) navrhni JEDEN graf:
+SQL dotaz pro SQLite nad tabulkami níže a jak ho nakreslit. Odpovídáš JSONem podle schématu.
+
+Tabulky (sloupec date je text 'YYYY-MM-DD', time 'HH:MM'):
+{schema}
+
+Pravidla pro SQL:
+1. Jen jeden dotaz SELECT (nebo WITH … SELECT). Žádné jiné příkazy.
+2. Týden (pondělí): date(X, '-' || ((CAST(strftime('%w', X) AS INTEGER) + 6) % 7) || ' days'). Měsíc: strftime('%Y-%m', X).
+3. Sloupce pojmenuj krátce česky bez diakritiky. Výsledek max ~2000 řádků; u „top N“ ORDER BY … LIMIT N.
+   Místo ID ukazuj čitelné názvy z kmenových tabulek (JOIN), když existují.
+
+Pravidla pro graf:
+- chart_type: "line" pro vývoj v čase, "bar" pro porovnání skupin, "area" pro součty v čase.
+- x = sloupec na ose X; y = 1–3 číselné sloupce; series = sloupec, podle kterého rozdělit čáry, jinak null.
+  Při series používej jen jedno y.
+- y_label = jednotka (Kč, ks, min…). title a description česky, krátce."""
+
+
+def chart_from_text(question: str, conn: sqlite3.Connection, schema_text: str | None = None, domain: str | None = None) -> dict:
+    """Vrátí {id, title, description, chart_type, sql, x, y, series, y_label, rows, error}.
+    schema_text + domain = obecný svět z jiného oboru (story2data/world), jinak síť prodejen."""
+    system = _WORLD_SYSTEM.format(schema=schema_text, domain=domain or "obecná firma") if schema_text else _SYSTEM.format(schema=_schema_text())
     user = f"Požadavek: {question.strip()}"
     last_error = ""
     for attempt in range(2):

@@ -5,10 +5,9 @@ import { Table2, Waypoints, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { api } from '../../api/client.ts'
 import type { GraphNode } from '../../api/types.ts'
-import { money } from '../../format.ts'
 import { ErrorNote, Loading, Panel, Tag } from '../ui.tsx'
 import ChordMap from './ChordMap.tsx'
-import { colorOf, neighbours, REGION_COLOR, STORE_COLOR, SUPPLIER_COLOR, TYPE_LABEL } from './model.ts'
+import { colorOf, neighbours, REGION_COLOR, STORE_COLOR, SUPPLIER_COLOR, typeLabel, valueText } from './model.ts'
 import Network3D from './Network3D.tsx'
 
 const TABLE_OF: Record<GraphNode['type'], string> = { region: 'regions', store: 'stores', category: 'categories', supplier: 'suppliers', product: 'products' }
@@ -22,7 +21,7 @@ export default function DataMap({ runId, onOpenTable }: { runId: string; onOpenT
   const near = useMemo(() => (graph ? neighbours(graph) : null), [graph])
 
   if (query.isError) return <ErrorNote title="Mapu se nepodařilo sestavit" error={query.error} onRetry={() => void query.refetch()} />
-  if (!graph || !near) return <Loading title="Sestavuji mapu dat" text="Sčítají se tržby prodejen a produktů." />
+  if (!graph || !near) return <Loading title="Sestavuji mapu dat" text={runId.startsWith('world:') ? 'Sčítají se záznamy podle poboček a položek.' : 'Sčítají se tržby prodejen a produktů.'} />
 
   const byId = new Map(graph.nodes.map((n) => [n.id, n]))
   const color = colorOf(graph)
@@ -34,17 +33,19 @@ export default function DataMap({ runId, onOpenTable }: { runId: string; onOpenT
   })).filter((group) => group.items.length) : []
 
   return (
-    <Panel icon={Waypoints} title="Mapa dat" subtitle="Jak spolu v tomto běhu souvisejí regiony, prodejny, kategorie, produkty a dodavatelé. Čím větší prvek, tím vyšší tržby."
+    <Panel icon={Waypoints} title="Mapa dat" subtitle={graph.labels
+      ? `Jak spolu v tomto běhu souvisejí ${Object.values(graph.labels).map((l) => l?.toLowerCase()).join(', ')}. Čím větší prvek, tím vyšší ${(graph.metric ?? '').toLowerCase()}.`
+      : 'Jak spolu v tomto běhu souvisejí regiony, prodejny, kategorie, produkty a dodavatelé. Čím větší prvek, tím vyšší tržby.'}
       actions={<SegmentedControl size="xs" value={view} onChange={setView} data={[{ value: 'network', label: 'Síť' }, { value: 'chord', label: 'Kruh' }]} />}>
       <div className="row between">
         <Select aria-label="Najít v mapě" placeholder="Najít v mapě (název)" searchable clearable w={{ base: '100%', sm: 320 }}
           value={selected || null} onChange={(id) => setSelected(id ?? '')} limit={60} nothingFoundMessage="Nic nenalezeno"
-          data={ORDER.map((type) => ({ group: TYPE_LABEL[type], items: graph.nodes.filter((n) => n.type === type).map((n) => ({ value: n.id, label: `${n.name} (${n.id})` })) }))} />
+          data={ORDER.filter((type) => graph.nodes.some((n) => n.type === type)).map((type) => ({ group: typeLabel(graph, type), items: graph.nodes.filter((n) => n.type === type).map((n) => ({ value: n.id, label: `${n.name} (${n.id})` })) }))} />
         <div className="legend">
           {view === 'network' && <>
-            <span><i className="map-key ring" style={{ borderColor: REGION_COLOR }} />Region</span>
-            <span><i className="map-key square" style={{ background: STORE_COLOR }} />Prodejna</span>
-            <span><i className="map-key diamond" style={{ background: SUPPLIER_COLOR }} />Dodavatel</span>
+            {graph.nodes.some((n) => n.type === 'region') && <span><i className="map-key ring" style={{ borderColor: REGION_COLOR }} />{graph.labels ? typeLabel(graph, 'region') : 'Region'}</span>}
+            {graph.nodes.some((n) => n.type === 'store') && <span><i className="map-key square" style={{ background: STORE_COLOR }} />Prodejna</span>}
+            {graph.nodes.some((n) => n.type === 'supplier') && <span><i className="map-key diamond" style={{ background: SUPPLIER_COLOR }} />Dodavatel</span>}
           </>}
           {graph.nodes.filter((n) => n.type === 'category').map((n) => <span key={n.id}><i className="dot" style={{ background: color(n) }} />{n.name}</span>)}
         </div>
@@ -55,13 +56,13 @@ export default function DataMap({ runId, onOpenTable }: { runId: string; onOpenT
         {node && (
           <aside className="map-detail" aria-label="Detail vybraného prvku">
             <div className="row between">
-              <Tag tone="accent">{TYPE_LABEL[node.type]}</Tag>
+              <Tag tone="accent">{typeLabel(graph, node.type)}</Tag>
               <button type="button" className="pill" onClick={() => setSelected('')} aria-label="Zrušit výběr"><X size={13} aria-hidden />Zavřít</button>
             </div>
-            <div><b className="body-text">{node.name}</b><div className="hint">{node.id}, tržby {money(node.revenue)}</div></div>
+            <div><b className="body-text">{node.name}</b><div className="hint">{node.id}, {valueText(graph, node.revenue)}</div></div>
             {related.map((group) => (
               <div key={group.type}>
-                <h3 className="section-title">{TYPE_LABEL[group.type]}: {group.items.length}</h3>
+                <h3 className="section-title">{typeLabel(graph, group.type)}: {group.items.length}</h3>
                 {group.items.slice(0, 8).map(({ other }) => (
                   <button type="button" key={other.id} className="list-item" onClick={() => setSelected(other.id)}>
                     <span><i className="dot" style={{ background: color(other), marginRight: 6 }} />{other.name}</span>
@@ -70,7 +71,7 @@ export default function DataMap({ runId, onOpenTable }: { runId: string; onOpenT
                 {group.items.length > 8 && <p className="hint">a dalších {group.items.length - 8}</p>}
               </div>
             ))}
-            <Button variant="default" size="compact-sm" leftSection={<Table2 size={13} />} onClick={() => onOpenTable(TABLE_OF[node.type])}>Otevřít tabulku</Button>
+            <Button variant="default" size="compact-sm" leftSection={<Table2 size={13} />} onClick={() => onOpenTable(graph.tables?.[node.type] ?? TABLE_OF[node.type])}>Otevřít tabulku</Button>
           </aside>
         )}
       </div>

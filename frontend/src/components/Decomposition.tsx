@@ -38,9 +38,20 @@ const indexAxis = (v: number) => String(Math.round(v))
 const indexValue = (v: number) => `${Math.round(v)} (100 = výchozí úroveň)`
 
 export default function Decomposition({ runId, affected, names }: { runId: string; affected: Set<string>; names: ReturnType<typeof useNames> }) {
-  const [by, setBy] = useState<GroupBy>('region')
+  const labels = names.labels
+  // svět z jiného oboru: členění a metriky z jeho datového modelu (hlavní metrika, počet záznamů, průměr na záznam)
+  const views = labels.world ? [{ value: 'total', label: 'Celkem' }, ...labels.groups] : VIEWS
+  const metricList = labels.world ? [
+    { key: 'revenue' as const, title: labels.metric, explain: 'součet za týden', axis: labels.axis, value: labels.format },
+    ...(labels.money ? [
+      { key: 'visitors' as const, title: labels.countLabel, explain: 'kolik záznamů za týden', axis: compact, value: integer },
+      { key: 'avg_basket' as const, title: 'Průměr na záznam', explain: 'kolik v průměru na jeden záznam', axis: compact, value: money },
+    ] : []),
+  ] : METRICS
+  const [picked, setBy] = useState<string>(labels.world ? '' : 'region')
+  const by = views.some((v) => v.value === picked) ? picked : labels.world ? (labels.groups[0]?.value ?? 'total') : picked
   const [focus, setFocus] = useState('')
-  const query = useQuery({ queryKey: ['decompose', runId, by], queryFn: () => api.decompose(runId, by) })
+  const query = useQuery({ queryKey: ['decompose', runId, by], queryFn: () => api.decompose(runId, by as GroupBy), enabled: !labels.world || views.length > 1 || by === 'total' })
 
   const rows = query.data ?? []
   const groups = [...new Set(rows.map((row) => row.group))].sort()
@@ -61,14 +72,14 @@ export default function Decomposition({ runId, affected, names }: { runId: strin
   // skupiny mají různé úrovně (alkohol 250 Kč, snacky 60 Kč), proto je porovnáváme indexem: 100 = výchozí úroveň skupiny
   const asIndex = by !== 'total'
   // u kategorií je návštěvnost za celou prodejnu, tedy pro všechny stejná – graf by nic neodlišil
-  const metrics = by === 'category' ? METRICS.filter((metric) => metric.key !== 'visitors') : METRICS
+  const metrics = by === 'category' && !labels.world ? metricList.filter((metric) => metric.key !== 'visitors') : metricList
 
   return (
-    <Panel icon={Split} title="Z čeho se tržby skládají"
-      subtitle={`Tržby = návštěvnost × konverze × průměrný košík. Podle toho, který z nich se zlomil, poznáte druh problému.${asIndex ? ' Každá skupina je přepočtená na index: 100 je její výchozí úroveň, 50 znamená pokles na polovinu.' : ''}`}
-      actions={<SegmentedControl size="xs" value={by} onChange={(value) => { setBy(value as GroupBy); setFocus('') }} data={VIEWS} />}>
+    <Panel icon={Split} title={labels.world ? `${labels.metric} po skupinách` : 'Z čeho se tržby skládají'}
+      subtitle={`${labels.world ? 'Hlavní metrika podle skupin z datového modelu. Podle toho, která skupina se zlomila, poznáte, kde problém je.' : 'Tržby = návštěvnost × konverze × průměrný košík. Podle toho, který z nich se zlomil, poznáte druh problému.'}${asIndex ? ' Každá skupina je přepočtená na index: 100 je její výchozí úroveň, 50 znamená pokles na polovinu.' : ''}`}
+      actions={<SegmentedControl size="xs" value={by} onChange={(value) => { setBy(value); setFocus('') }} data={views} />}>
       {query.isError ? <ErrorNote title="Rozklad se nepodařilo načíst" error={query.error} onRetry={() => void query.refetch()} />
-        : !query.data ? <Loading title="Počítám rozklad tržeb" text="U kategorií to trvá několik sekund." />
+        : !query.data ? <Loading title={labels.world ? 'Počítám rozklad' : 'Počítám rozklad tržeb'} text="U kategorií to trvá několik sekund." />
         : <>
           {by !== 'total' && (
             <div className="row" role="group" aria-label="Zvýraznit skupinu">
@@ -82,7 +93,7 @@ export default function Decomposition({ runId, affected, names }: { runId: strin
               ))}
             </div>
           )}
-          {by === 'category' && <Note tone="neutral">Návštěvnost se měří za celou prodejnu, takže je pro všechny kategorie stejná a graf ji tu nezobrazuje. Sledujte konverzi: kolik návštěvníků koupilo něco z dané kategorie.</Note>}
+          {by === 'category' && !labels.world && <Note tone="neutral">Návštěvnost se měří za celou prodejnu, takže je pro všechny kategorie stejná a graf ji tu nezobrazuje. Sledujte konverzi: kolik návštěvníků koupilo něco z dané kategorie.</Note>}
           {metrics.map((metric) => {
             const raw = (group: string) => periods.map((period) => byKey.get(`${period}~${group}`)?.[metric.key] ?? null)
             const base = new Map(groups.map((group) => [group, asIndex ? indexBase(raw(group)) : 1]))

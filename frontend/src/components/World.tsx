@@ -1,15 +1,13 @@
-// Jiný obor než síť prodejen: text -> vlastní datový model a vzorce (LLM) -> dataset -> průzkum dat -> odhalení pravdy.
-// Backend: story2data/world (běhy v runs/world). Obor pozná „Z pár vět“ samo (POST /api/world/classify); úprava je v Krok po kroku (WorldBuilder) a Průzkum dat
-// pro vybraný svět (WorldExplore; tabulky a schéma ukazuje stejná stránka Data jako u sítě prodejen); běh má v URL předponu „world:“.
-import { Accordion, Button, Select, Table, Textarea, TextInput } from '@mantine/core'
+// Jiný obor než síť prodejen: text -> vlastní datový model a vzorce (LLM) -> dataset. Backend story2data/world (běhy v runs/world).
+// Obor pozná „Z pár vět“ samo (POST /api/world/classify); úprava je v Krok po kroku (WorldBuilder). Hotový svět ukazují
+// stejné stránky Data a Průzkum dat jako síť prodejen (analytika ve stejném tvaru, world/analytics.py); v URL má předponu „world:“.
+import { Accordion, Button, Table, Textarea, TextInput } from '@mantine/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowRight, Boxes, Eye, Globe, LineChart as LineChartIcon, Play, Search, Sparkles, Terminal, Wand2 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { ArrowRight, Boxes, Globe, Sparkles, Wand2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { worldApi, WORLD_PREFIX, type WorldCondition, type WorldEffect, type WorldSpec, type WorldTable } from '../api/world.ts'
 import { useNavigate } from 'react-router-dom'
-import { ChartTooltip, Legend, seriesColor } from './charts.tsx'
-import { ErrorNote, Loading, Note, PageHeader, Panel, Tag } from './ui.tsx'
+import { ErrorNote, Loading, Note, Panel, Tag } from './ui.tsx'
 import { useRunState } from '../RunState.tsx'
 
 const KEY = 'story2data.world-draft'
@@ -73,15 +71,10 @@ function columnHint(c: WorldTable['columns'][number]) {
 }
 
 // ------------------------------------------------------------------ datový model a vzorce
-/** Všechny změny ve světě (příčiny, kulisa, falešné stopy) – po odhalení pravdy. */
-function SpecEffects({ spec }: { spec: WorldSpec }) {
-  return <SpecView spec={spec} effectsOnly />
-}
-
-function SpecView({ spec, effectsOnly = false }: { spec: WorldSpec; effectsOnly?: boolean }) {
+function SpecView({ spec }: { spec: WorldSpec }) {
   return (
     <>
-      {!effectsOnly && <Panel icon={Boxes} title={`Datový model: ${spec.name}`} subtitle={`${spec.domain} · ${czDate(spec.start)} – ${spec.days} dní · seed ${spec.seed}`}>
+      <Panel icon={Boxes} title={`Datový model: ${spec.name}`} subtitle={`${spec.domain} · ${czDate(spec.start)} – ${spec.days} dní · seed ${spec.seed}`}>
         <div className="world-tables">
           {spec.tables.map((t) => (
             <div key={t.name} className="world-table">
@@ -104,7 +97,7 @@ function SpecView({ spec, effectsOnly = false }: { spec: WorldSpec; effectsOnly?
             </div>
           ))}
         </div>
-      </Panel>}
+      </Panel>
       <Panel icon={Sparkles} title="Co se v datech děje" subtitle="Vzorce a změny, ze kterých se data vygenerují. Příčinu má analytik v datech najít, kulisa je běžný provoz.">
         {spec.effects.length === 0 ? <p className="hint">Žádné změny – jen základní provoz.</p> : (
           <Table className="data-table" verticalSpacing={6}>
@@ -156,131 +149,6 @@ function JsonEditor({ spec, onApply }: { spec: WorldSpec; onApply: (s: WorldSpec
 }
 
 // ------------------------------------------------------------------ hotová data
-function WeeklyChart({ data, series, format = (v: number) => num(v) }: { data: Record<string, string | number>[]; series: { key: string; label: string; dashed?: boolean; color?: string }[]; format?: (v: number) => string }) {
-  return (
-    <>
-      <div style={{ height: 260 }}>
-        <ResponsiveContainer>
-          <LineChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
-            <CartesianGrid stroke="var(--border-subtle)" vertical={false} />
-            <XAxis dataKey="week" tickFormatter={(v: string) => czDate(v).slice(0, -5)} tick={{ fontSize: 11 }} minTickGap={24} />
-            <YAxis tick={{ fontSize: 11 }} width={56} tickFormatter={(v: number) => num(v)} />
-            <Tooltip content={<ChartTooltip format={format} title={(l) => `týden od ${czDate(l)}`} />} />
-            {series.map((s, i) => <Line key={s.key} dataKey={s.key} name={s.label} stroke={s.color ?? seriesColor(i)} strokeDasharray={s.dashed ? '5 4' : undefined} dot={false} strokeWidth={2} isAnimationActive={false} />)}
-          </LineChart>
-        </ResponsiveContainer>
-      </div>
-      <Legend items={series.map((s, i) => ({ label: s.label, color: s.color ?? seriesColor(i) }))} />
-    </>
-  )
-}
-
-function SqlConsole({ runId, example }: { runId: string; example: string }) {
-  const [query, setQuery] = useState(example)
-  const run = useMutation({ mutationFn: () => worldApi.sql(runId, query) })
-  return (
-    <div className="stack">
-      <Textarea value={query} onChange={(e) => setQuery(e.currentTarget.value)} autosize minRows={3} className="mono" spellCheck={false} aria-label="SQL dotaz" />
-      <div className="row between">
-        <span className="hint">Jen čtení (SELECT / WITH), nejvýš 500 řádků a 5 s.</span>
-        <Button leftSection={<Play size={14} />} onClick={() => run.mutate()} loading={run.isPending}>Spustit</Button>
-      </div>
-      {run.isError && <ErrorNote title="Dotaz neprošel" error={run.error} />}
-      {run.data && (
-        <div className="table-scroll">
-          <Table className="data-table" striped verticalSpacing={4}>
-            <Table.Thead><Table.Tr>{run.data.columns.map((c) => <Table.Th key={c}>{c}</Table.Th>)}</Table.Tr></Table.Thead>
-            <Table.Tbody>{run.data.rows.map((r, i) => <Table.Tr key={i}>{r.map((v, j) => <Table.Td key={j}>{v === null ? 'NULL' : String(v)}</Table.Td>)}</Table.Tr>)}</Table.Tbody>
-          </Table>
-          {run.data.truncated && <p className="hint">Zobrazeno prvních 500 řádků.</p>}
-        </div>
-      )}
-    </div>
-  )
-}
-
-function TruthView({ runId }: { runId: string }) {
-  const truth = useQuery({ queryKey: ['world-truth', runId], queryFn: () => worldApi.truth(runId) })
-  const [table, setTable] = useState<string | null>(null)
-  const [metric, setMetric] = useState<'rows' | 'sum' | null>(null)
-  if (truth.isError) return <ErrorNote title="Pravdu nejde načíst" error={truth.error} />
-  if (!truth.data) return <Loading title="Odkrývám pravdu" />
-  const t = truth.data
-  const causes = t.effects.filter((e) => e.role === 'cause')
-  // výchozí pohled: tabulka a metrika, kde se skutečnost od světa bez příčiny liší nejvíc
-  const gaps = Object.entries(t.counterfactual).flatMap(([name, c]) => [
-    { name, m: 'rows' as const, gap: Math.abs(c.rows_gap_pct) },
-    ...Object.values(c.sums).slice(0, 1).map((v) => ({ name, m: 'sum' as const, gap: Math.abs(v.gap_pct) })),
-  ]).sort((a, b) => b.gap - a.gap)
-  const current = table ?? gaps[0]?.name ?? Object.keys(t.counterfactual)[0]
-  const rows = t.weekly.filter((w) => w.table === current)
-  const hasSum = rows.some((w) => w.metric)
-  const best = gaps.find((g) => g.name === current)?.m ?? 'rows'
-  const m = (metric ?? best) === 'sum' && hasSum ? 'sum' : 'rows'
-  const data = rows.map((w) => ({ week: w.week, actual: m === 'sum' ? w.sum_actual ?? 0 : w.rows_actual, cf: m === 'sum' ? w.sum_cf ?? 0 : w.rows_cf }))
-  const cf = t.counterfactual[current]
-  return (
-    <div className="stack">
-      <Note tone="accent" title={causes.length ? `Skutečná příčina: ${causes.map((e) => e.label).join('; ')}` : 'Ve světě není žádná příčina, jen běžný provoz.'}>
-        {causes.map((e) => { const d = effectText(e); return <div key={e.id}>{d.what}, {d.when}{d.where ? `, pro ${d.where}` : ''}</div> })}
-      </Note>
-      <div className="row">
-        <Select size="xs" label="Tabulka" value={current} allowDeselect={false} data={Object.keys(t.counterfactual)} onChange={(v) => { setTable(v); setMetric(null) }} w={220} />
-        {hasSum && <Select size="xs" label="Měřit" value={m} allowDeselect={false} w={220} onChange={(v) => setMetric(v as 'rows' | 'sum')}
-          data={[{ value: 'rows', label: 'počet záznamů' }, { value: 'sum', label: `součet ${rows[0]?.metric}` }]} />}
-      </div>
-      <WeeklyChart data={data} series={[{ key: 'actual', label: 'skutečnost' }, { key: 'cf', label: 'svět bez příčiny', dashed: true, color: 'var(--series-muted)' }]} />
-      {cf && (
-        <p className="hint">
-          {current}: {num(cf.rows_actual)} záznamů proti {num(cf.rows_cf)} bez příčiny ({signed(cf.rows_gap_pct)})
-          {Object.entries(cf.sums).map(([k, v]) => ` · ${k}: ${signed(v.gap_pct)}`).join('')}
-        </p>
-      )}
-      {t.data_issues.length > 0 && (
-        <p className="hint">Pokažená data: {t.data_issues.map((d) => `${d.kind === 'duplicate' ? 'duplicity' : d.kind === 'missing' ? 'prázdné hodnoty' : 'překlepy'} v ${d.table}${d.column ? `.${d.column}` : ''}: ${num(d.count)}`).join(', ')}</p>
-      )}
-    </div>
-  )
-}
-
-/** Průzkum dat pro vybraný svět z jiného oboru (tabulky a schéma jsou na stránce Data jako u sítě prodejen):
- *  průběh v čase, vlastní SQL a odhalení pravdy. Automatické vyšetřování zatím umí jen síť prodejen. */
-export function WorldExplore({ runId }: { runId: string }) {
-  const run = useQuery({ queryKey: ['world-run', runId], queryFn: () => worldApi.run(runId) })
-  const weekly = useQuery({ queryKey: ['world-weekly', runId], queryFn: () => worldApi.weekly(runId) })
-  const [revealed, setRevealed] = useState(false)
-  const chart = useMemo(() => {
-    const byWeek = new Map<string, Record<string, string | number>>()
-    for (const r of weekly.data ?? []) {
-      const w = byWeek.get(r.week) ?? { week: r.week }
-      w[r.table] = r.n
-      byWeek.set(r.week, w)
-    }
-    return [...byWeek.values()].sort((a, b) => String(a.week).localeCompare(String(b.week)))
-  }, [weekly.data])
-  if (run.isError) return <ErrorNote title="Běh nejde načíst" error={run.error} />
-  if (!run.data) return <Loading title="Načítám data" />
-  const { meta, spec } = run.data
-  const facts = spec.tables.filter((t) => t.kind === 'fact' && !t.parent_table)
-  const firstFact = spec.tables.find((t) => t.kind === 'fact')
-  const example = firstFact ? `SELECT strftime('%Y-%m', date) AS mesic, COUNT(*) AS pocet\nFROM ${firstFact.name}\nGROUP BY mesic\nORDER BY mesic` : 'SELECT 1'
-  return (
-    <>
-      <PageHeader icon={Search} title="Průzkum dat" subtitle={`${meta.name} (${meta.domain}): datový model navrhla AI podle popisu firmy. Automatické vyšetřování zatím umí jen síť prodejen, tady je průběh v čase, vlastní SQL a odhalení pravdy.`} />
-      <Panel icon={LineChartIcon} title="Průběh v čase" subtitle="Počet záznamů v jednotlivých tabulkách událostí po týdnech (jen celé týdny).">
-        {weekly.isError ? <ErrorNote title="Průběh nejde načíst" error={weekly.error} /> : chart.length > 0 ? <WeeklyChart data={chart} series={facts.map((t) => ({ key: t.name, label: t.label ?? t.name }))} /> : <Loading title="Načítám průběh" />}
-      </Panel>
-      <Panel icon={Terminal} title="SQL" subtitle="Vlastní dotaz nad datasetem – stejně jako analytik nebo AI agent.">
-        <SqlConsole key={runId} runId={runId} example={example} />
-      </Panel>
-      <Panel icon={Eye} title="Odhalit pravdu" subtitle="Co se ve světě opravdu stalo a jak by data vypadala bez příčiny."
-        actions={!revealed && <Button variant="default" onClick={() => setRevealed(true)}>Odhalit</Button>}>
-        {revealed ? <><TruthView runId={runId} /><SpecEffects spec={spec} /></> : <p className="hint">Nejdřív zkuste příčinu najít v datech sami.</p>}
-      </Panel>
-    </>
-  )
-}
-
 // ------------------------------------------------------------------ Scénář → Krok po kroku, když jde o jiný obor než síť prodejen
 export function WorldBuilder() {
   const queryClient = useQueryClient()

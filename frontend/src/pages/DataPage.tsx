@@ -220,7 +220,7 @@ export default function DataPage() {
         <Tabs.List mb="sm">
           <Tabs.Tab value="tables" leftSection={<Table2 size={14} />}>Tabulky</Tabs.Tab>
           <Tabs.Tab value="schema" leftSection={<Network size={14} />}>Schéma</Tabs.Tab>
-          {!world && <Tabs.Tab value="map" leftSection={<Waypoints size={14} />}>Mapa</Tabs.Tab>}
+          <Tabs.Tab value="map" leftSection={<Waypoints size={14} />}>Mapa</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="tables">
           {tables.isError ? <ErrorNote title="Seznam tabulek se nepodařilo načíst" error={tables.error} onRetry={() => void tables.refetch()} />

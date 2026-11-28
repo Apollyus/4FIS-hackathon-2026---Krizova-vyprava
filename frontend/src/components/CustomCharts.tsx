@@ -13,6 +13,8 @@ import { ErrorNote, Loading, Note, Panel, Tag } from './ui.tsx'
 
 const EXAMPLES = ['tržby po regionech po týdnech', 'top 5 dodavatelů podle zpožděných dodávek', 'průměrný košík podle segmentu zákazníků po měsících', 'NPS podle prodejny']
 
+const WORLD_EXAMPLES = ['počet záznamů po týdnech podle skupin', 'top 10 nejaktivnějších zákazníků', 'průměr po měsících']
+
 const isDate = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}(-\d{2})?$/.test(v)
 const xLabel = (v: unknown) => (isDate(v) && String(v).length === 10 ? dateLabel(String(v)) : String(v))
 
@@ -81,8 +83,11 @@ const savedAiCharts = new Map<string, ChartResult[]>()
 export const clearSavedCharts = () => savedAiCharts.clear()
 
 export default function CustomCharts({ runId }: { runId: string }) {
-  const roles = useQuery({ queryKey: ['views'], queryFn: api.views })
-  const [role, setRole] = useState('sales')
+  // svět z jiného oboru má vlastní přehled (role „overview“) a AI dostane jeho schéma
+  const world = runId.startsWith('world:')
+  const roles = useQuery({ queryKey: world ? ['views', runId] : ['views'], queryFn: () => api.views(world ? runId : '') })
+  const [picked, setRole] = useState('sales')
+  const role = world ? 'overview' : picked
   const charts = useQuery({ queryKey: ['roleViews', runId, role], queryFn: () => api.roleViews(runId, role), enabled: !!runId })
   const [question, setQuestion] = useState('')
   const [aiCharts, setAiCharts] = useState<ChartResult[]>(() => savedAiCharts.get(runId) ?? [])
@@ -97,12 +102,12 @@ export default function CustomCharts({ runId }: { runId: string }) {
     <div className="stack">
       <Panel icon={Sparkles} title="Zeptejte se na vlastní graf" subtitle="Napište otázku česky. AI z ní sestaví dotaz nad datasetem (potřebuje API klíč).">
         <form className="row" onSubmit={(e) => { e.preventDefault(); submit() }}>
-          <TextInput style={{ flex: 1, minWidth: 240 }} aria-label="Otázka pro graf" placeholder="například: tržby po regionech po týdnech"
+          <TextInput style={{ flex: 1, minWidth: 240 }} aria-label="Otázka pro graf" placeholder={world ? `například: ${WORLD_EXAMPLES[0]}` : 'například: tržby po regionech po týdnech'}
             value={question} onChange={(e) => setQuestion(e.currentTarget.value)} />
           <Button type="submit" loading={ask.isPending} disabled={!question.trim()}>Vytvořit graf</Button>
         </form>
         <div className="row">
-          {EXAMPLES.map((q) => <button type="button" className="pill" key={q} disabled={ask.isPending} onClick={() => ask.mutate(q)}>{q}</button>)}
+          {(world ? WORLD_EXAMPLES : EXAMPLES).map((q) => <button type="button" className="pill" key={q} disabled={ask.isPending} onClick={() => ask.mutate(q)}>{q}</button>)}
         </div>
         {ask.isError && <Note tone="amber" title="Graf od AI se nepodařilo vytvořit">{ask.error.message}</Note>}
       </Panel>
@@ -112,8 +117,8 @@ export default function CustomCharts({ runId }: { runId: string }) {
       </div>}
 
       <div className="row between">
-        <h2 className="section-title">Připravené pohledy podle role</h2>
-        {roles.data && <SegmentedControl size="xs" value={role} onChange={setRole} data={roles.data.map((r) => ({ value: r.role, label: r.label }))} />}
+        <h2 className="section-title">{world ? 'Připravené pohledy' : 'Připravené pohledy podle role'}</h2>
+        {roles.data && !world && <SegmentedControl size="xs" value={role} onChange={setRole} data={roles.data.map((r) => ({ value: r.role, label: r.label }))} />}
       </div>
       {charts.isError ? <ErrorNote title="Pohled se nepodařilo načíst" error={charts.error} onRetry={() => void charts.refetch()} />
         : !charts.data ? <Loading title="Načítám pohled" />

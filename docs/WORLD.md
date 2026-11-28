@@ -8,8 +8,8 @@ oboru pustí buď hotový model sítě prodejen, nebo obecný svět (návrh mode
 **Krok po kroku** pak upravuje to, co vzniklo naposledy (u jiného oboru datový model větou nebo v JSON).
 Hotový svět se vybírá ve stejném výběru případu nahoře (skupina „Jiný obor“, v URL `?run=world:<run_id>`) a zobrazí se
 na stejné stránce **Data** jako síť prodejen (kontroly, seznam tabulek s náhledem a CSV, diagram schématu; backend
-`GET /api/world/runs/{id}/schema` a `layer` v `/tables` vrací tvar `/api/schema`). **Průzkum dat** u světa ukáže průběh
-v čase, vlastní SQL a odhalení pravdy; Lab a Agent zatím umí jen síť prodejen a u světa to řeknou. Když klasifikace text omylem pošle do sítě prodejen a ta mu nerozumí celému,
+`GET /api/world/runs/{id}/schema` a `layer` v `/tables` vrací tvar `/api/schema`) včetně Mapy. **Průzkum dat** je taky stejná stránka – viz Analytika níže. Dříve ukazoval průběh
+v čase, vlastní SQL a odhalení pravdy; Lab a Agent zatím umí jen síť prodejen a u světa to řeknou.
 nabídne „Navrhnout vlastní datový model“.
 V API je prefix `/api/world`, běhy žijí v `runs/world/`.
 
@@ -73,3 +73,18 @@ JSON schéma vygenerované z pydantic modelů a celý vzorový svět. Bez LLM se
 - agregace mezi tabulkami (součet položek do hlavičky objednávky), fronty a kapacity s čekáním,
 - efekty na entity v čase (např. „v září se ruší víc členství“ jde jen jako efekt na fakta),
 - automatické vyšetřování a AI agenta nad obecným světem (SQL konzole a „Odhalit pravdu“ ano).
+
+## Analytika ve tvaru sítě prodejen (`analytics.py`)
+
+Frontend posílá běhy `world:<id>` na `/api/world/runs/<id>/…` se stejnými cestami a tvary jako u sítě prodejen
+(`investigate`, `decompose`, `truth`, `counterfactual`, `graph`, `views`, `chart`, `names`, `labels`), takže Průzkum dat
+(Závěr a důkazy, Týdenní graf, Rozklad, Stopy, Vyhodnotit analýzu, Vlastní pohled) i Mapa jsou stejné komponenty.
+Popisky (co je metrika, skupiny, stopy, příčiny) dostávají přes `useNames(runId).labels` (`frontend/src/analysisLabels.ts`).
+
+- **Metrika**: součet peněžního sloupce faktu (amount, price, total…), jinak počet řádků největší tabulky událostí.
+- **Skupiny**: textové sloupce hlavního faktu s 2–30 hodnotami a kategoriální atributy velkých odkazovaných entit.
+- **Normál**: řady se dělí běžnou úrovní oboru z modelu (profil dnů/měsíců × aktivní členové podle dat registrace/zrušení),
+  aby se lednový boom nebo letní útlum nehlásil jako zlom. Skupina, která vznikla během období, začíná prvním nenulovým týdnem.
+- **Zlomy**: `analytics.changepoint.detect` opakovaně (`detect_all`: po zlomu se hledá znovu proti nové úrovni).
+- **Hypotézy**: jedna na místo/stopu se zlomem („Pokles: výpůjčky – Jih“), pevné váhy (síla, velikost, shoda se zlomem celku).
+- Efekty (pravda) čte jen `truth` / `counterfactual` – test `test_world_analysis_does_not_read_effects`.

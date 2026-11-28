@@ -88,6 +88,11 @@ export const worldApi = {
   sql: (id: string, query: string) => post<{ columns: string[]; rows: (string | number | null)[][]; truncated: boolean }>(`/runs/${enc(id)}/sql`, { query }),
   truth: (id: string) => http<WorldTruth>(`/runs/${enc(id)}/truth`),
   exportUrl: (id: string) => `/api/world/runs/${enc(id)}/export.zip`,
+  /** Popisky analýzy (co je metrika, skupiny, stopy, příčiny) – analysisLabels.ts. */
+  labels: (id: string) => http<{ metric: string; money: boolean; table: string; count_label: string; groups: { value: string; label: string }[]
+    metric_labels: Record<string, string>; causes: Record<string, string>; traces: { key: string; title: string }[] }>(`/runs/${enc(id)}/labels`),
+  /** ID -> název z kmenových tabulek světa (names.ts). */
+  names: (id: string) => http<Record<string, string>>(`/runs/${enc(id)}/names`),
   /** Schéma ve tvaru GET /api/schema sítě prodejen (stránka Data). */
   schema: (id: string) => http<Record<string, { layer: 'dim' | 'master' | 'event' | 'derived'; priority: 'MUST' | 'SHOULD'; pk: string[]; columns: Record<string, string>; fks: Record<string, string> }>>(`/runs/${enc(id)}/schema`),
   exportAll: async (id: string): Promise<Blob> => {

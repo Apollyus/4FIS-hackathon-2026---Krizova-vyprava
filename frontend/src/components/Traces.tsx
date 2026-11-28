@@ -17,8 +17,13 @@ const TRACES = [
   { key: 'complaints', title: 'Stížnosti zákazníků', unit: 'počet za týden podle důvodu', format: integer, axis: integer, fromZero: true },
 ] as const
 
+// svět z jiného oboru: stopy = ostatní tabulky událostí a průměry číselných sloupců (popisky z modelu)
+const worldTraces = (names: ReturnType<typeof useNames>) => names.labels.traces.map((t) => ({
+  key: t.key, title: t.title, unit: 'týdně, očištěno o běžnou sezónnost oboru', format: (v: number) => decimal(v, 1), axis: (v: number) => decimal(v, 0), fromZero: false,
+}))
+
 export default function Traces({ finding, campaigns, names }: { finding: Findings; campaigns: Row[]; names: ReturnType<typeof useNames> }) {
-  const available = TRACES.map((trace) => ({ ...trace, entries: Object.entries(finding.series).filter(([key]) => key.startsWith(`${trace.key}|`)) }))
+  const available = (names.labels.world ? worldTraces(names) : TRACES).map((trace) => ({ ...trace, entries: Object.entries(finding.series).filter(([key]) => key.startsWith(`${trace.key}|`)) }))
   const shown = available.filter((trace) => trace.entries.length > 0)
   const missing = available.filter((trace) => trace.entries.length === 0)
   if (!shown.length) return <Empty icon={Footprints} title="Žádné podezřelé stopy">Analýza u tohoto běhu nevrátila žádné doplňkové řady.</Empty>
