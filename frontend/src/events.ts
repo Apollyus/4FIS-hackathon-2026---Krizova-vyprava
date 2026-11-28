@@ -2,6 +2,7 @@
 import { Megaphone, Tags, Truck, type LucideIcon } from 'lucide-react'
 import type { BaselineSummary, EventType, Scenario, ScenarioEvent } from './api/types.ts'
 import { longDate } from './format.ts'
+import { EVENT_LABEL } from './labels.ts'
 
 type EventKind = {
   label: string; icon: LucideIcon; param: string; strength: string; unit: string; max: number; initial: number
@@ -10,15 +11,15 @@ type EventKind = {
 
 export const EVENT_KINDS: Record<EventType, EventKind> = {
   supplier_delay: {
-    label: 'Zpoždění dodavatele', icon: Truck, param: 'max_delay_days', strength: 'Největší zpoždění dodávek', unit: 'dní', max: 14, initial: 6,
+    label: EVENT_LABEL.supplier_delay, icon: Truck, param: 'max_delay_days', strength: 'Největší zpoždění dodávek', unit: 'dní', max: 14, initial: 6,
     entity: 'supplier_id', entityName: 'Dodavatel', defaults: { supplier_id: 'SUP03', max_delay_days: 6 },
   },
   competitor_price_war: {
-    label: 'Cenová válka', icon: Tags, param: 'price_cut_pct', strength: 'O kolik zlevní konkurence', unit: '%', max: 40, initial: 15,
+    label: EVENT_LABEL.competitor_price_war, icon: Tags, param: 'price_cut_pct', strength: 'O kolik zlevní konkurence', unit: '%', max: 40, initial: 15,
     entity: 'region_id', entityName: 'Region', defaults: { region_id: 'REG2', price_cut_pct: 15 },
   },
   marketing_campaign: {
-    label: 'Reklamní kampaň', icon: Megaphone, param: 'traffic_uplift_pct', strength: 'O kolik zvedne návštěvnost', unit: '%', max: 40, initial: 12,
+    label: EVENT_LABEL.marketing_campaign, icon: Megaphone, param: 'traffic_uplift_pct', strength: 'O kolik zvedne návštěvnost', unit: '%', max: 40, initial: 12,
     entity: 'region_id', entityName: 'Kde běží', defaults: { traffic_uplift_pct: 12, region_id: null },
   },
 }

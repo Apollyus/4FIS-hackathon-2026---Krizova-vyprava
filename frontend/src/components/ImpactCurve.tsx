@@ -87,8 +87,9 @@ export default function ImpactCurve({ runId, scenario, names }: { runId: string;
         <div className="row between">
           <Checkbox checked={uncertainty} onChange={(e) => setUncertainty(e.currentTarget.checked)}
             label="S nejistotou: každý bod 5× s jinou náhodou (pásmo 10.–90. percentil)" />
-          <Button leftSection={<Play size={14} />} loading={pending} onClick={start}>Spočítat křivku</Button>
+          <Button leftSection={<Play size={14} />} loading={pending} disabled={values.length < 2} onClick={start}>Spočítat křivku</Button>
         </div>
+        {values.length < 2 && <span className="hint">„Od“ a „Do“ musí být různé, křivka potřebuje aspoň dvě hodnoty.</span>}
         <span className="hint">{values.length} {values.length < 5 ? 'hodnoty' : 'hodnot'}: {values.map((v) => (field === 'start_day' ? dayToDate(scenario, v).slice(5) : v)).join(', ')} · {values.length * seeds + seeds} simulací, asi {Math.max(2, Math.round((values.length * seeds + seeds) * 0.3))} s</span>
       </Panel>
       {pending && <Loading timer since={last?.submittedAt} title="Simuluji svět pro každou hodnotu" text="Můžete mezitím přejít jinam, výpočet poběží dál a výsledek tu najdete." />}
@@ -103,6 +104,7 @@ function CurveResult({ result, xLabel, lever }: { result: SweepResult; xLabel: (
   const data = pts.map((p) => ({ value: p.value, p50: p.impact_pct.p50, low: p.impact_pct.p10, band: p.impact_pct.p90 - p.impact_pct.p10 }))
   const withBand = result.seeds > 1
   // nejcitlivější úsek = největší změna dopadu mezi dvěma sousedními body
+  if (pts.length < 2) return <Panel title="Jak dopad roste s pákou"><p className="body-text">Křivka potřebuje aspoň dvě hodnoty páky.</p></Panel>
   let steepest = { from: pts[0], to: pts[1], delta: 0 }
   for (let i = 1; i < pts.length; i++) {
     const delta = pts[i].impact_pct.p50 - pts[i - 1].impact_pct.p50
@@ -111,14 +113,14 @@ function CurveResult({ result, xLabel, lever }: { result: SweepResult; xLabel: (
   const last = pts[pts.length - 1], first = pts[0]
   const maxSpread = Math.max(...pts.map((p) => p.impact_pct.p90 - p.impact_pct.p10))
   const metricRows: { label: string; get: (p: SweepResult['points'][number]) => string }[] = [
-    { label: 'Tržby proti světu bez události', get: (p) => signedPct(p.impact_pct.p50) },
+    { label: 'Tržby proti světu bez této události', get: (p) => signedPct(p.impact_pct.p50) },
     ...(withBand ? [{ label: 'Rozptyl při jiné náhodě', get: (p: SweepResult['points'][number]) => `${decimal(p.impact_pct.p10, 1)} až ${decimal(p.impact_pct.p90, 1)}` }] : []),
     { label: 'Konverze', get: (p) => `${pct(p.metrics.conversion * 100)} %` },
     { label: 'Dny bez zásob (prodejna × produkt)', get: (p) => integer(p.metrics.stockout_days) },
     { label: 'Stížnosti', get: (p) => integer(p.metrics.complaints) },
   ]
   return (
-    <Panel title="Jak dopad roste s pákou" subtitle={`Změna tržeb proti stejnému světu bez této události. ${withBand ? 'Pásmo = 80 % výsledků při jiné náhodě.' : ''}`}>
+    <Panel title="Jak dopad roste s pákou" subtitle={`Změna tržeb proti stejnému světu bez této jedné události (ostatní události zůstávají, proto se to nemusí rovnat dopadu v „Odhalit pravdu“). ${withBand ? 'Pásmo = 80 % výsledků při jiné náhodě.' : ''}`}>
       <Note tone="blue">
         {xLabel(first.value)} → {signedPct(first.impact_pct.p50)}, {xLabel(last.value)} → {signedPct(last.impact_pct.p50)}.{' '}
         Nejcitlivější je úsek <b>{xLabel(steepest.from.value)} až {xLabel(steepest.to.value)}</b>: dopad se tam změní o {decimal(Math.abs(steepest.delta), 1)} procentního bodu.

@@ -12,11 +12,11 @@ import { ChartTooltip, Legend, paddedDomain, SERIES_COLORS } from '../components
 import { Empty, ErrorNote, Loading, Note, PageHeader, Panel } from '../components/ui.tsx'
 import { EVENT_KINDS } from '../events.ts'
 import { dateLabel, decimal, fullWeeks, integer, money, pct, signedPct, thousands } from '../format.ts'
-import { runTime, scenarioLabel, useNames } from '../names.ts'
+import { nameFrom, namesQuery, runLabel, useNames } from '../names.ts'
 import { scenarioDiff } from '../scenarioDiff.ts'
 import { LAB_KEY, useLastMutation } from '../generation.ts'
-import { outdatedSuffix } from '../components/Outdated.tsx'
 import { useRunState } from '../RunState.tsx'
+import { DIFFICULTY_OPTIONS } from '../labels.ts'
 
 const metricValue = (name: string, v: number) =>
   /tržb|košík/i.test(name) ? money(v) : /konverz/i.test(name) ? `${pct(v * 100)} %` : /zpoždění/i.test(name) ? `${decimal(v)} dne` : integer(v)
@@ -68,7 +68,7 @@ function Experiment({ scenario }: { scenario: Scenario }) {
         )}
         <div className="grid-fields">
           <Select label="Obtížnost (šum v datech)" allowDeselect={false} value={draft.difficulty}
-            data={[{ value: 'easy', label: 'Lehká' }, { value: 'medium', label: 'Střední' }, { value: 'hard', label: 'Těžká' }]}
+            data={DIFFICULTY_OPTIONS}
             onChange={(v) => v && update((s) => ({ ...s, difficulty: v as Scenario['difficulty'] }))} />
         </div>
         <div className="row between">
@@ -93,14 +93,14 @@ function Worlds({ title, color, rows, domain }: { title: string; color: string; 
   const impact = without > 0 ? ((actual - without) / without) * 100 : 0
   return (
     <div className="stack tight">
-      <div className="body-text"><b>{title}</b>: {signedPct(impact)} proti světu bez událostí</div>
+      <div className="body-text"><b>{title}</b>: {signedPct(impact)} proti světu bez příčin</div>
       <ResponsiveContainer width="100%" height={210}>
         <LineChart data={data} margin={{ top: 6, right: 12, left: 0, bottom: 0 }}>
           <CartesianGrid vertical={false} />
           <XAxis dataKey="date" tickFormatter={dateLabel} minTickGap={24} />
           <YAxis width={72} tickFormatter={thousands} domain={domain} />
           <Tooltip content={<ChartTooltip format={money} title={(date) => `týden od ${dateLabel(date)}`} />} />
-          <Line dataKey="revenue_cf" name="Bez událostí" stroke="var(--text-tertiary)" strokeDasharray="5 4" strokeWidth={2} dot={false} isAnimationActive={false} />
+          <Line dataKey="revenue_cf" name="Bez příčin" stroke="var(--text-tertiary)" strokeDasharray="5 4" strokeWidth={2} dot={false} isAnimationActive={false} />
           <Line dataKey="revenue_actual" name="S událostmi" stroke={color} strokeWidth={2} dot={false} isAnimationActive={false} />
         </LineChart>
       </ResponsiveContainer>
@@ -112,14 +112,16 @@ function Worlds({ title, color, rows, domain }: { title: string; color: string; 
 const MAX_COMPARED = SERIES_COLORS.length - 1
 const letter = (i: number) => String.fromCharCode(65 + i)   // 0 -> A, 1 -> B…
 
-function Comparison({ a, others, labelOf, name }: { a: string; others: string[]; labelOf: (id: string) => string; name: (id: string) => string }) {
+function Comparison({ a, others, labelOf }: { a: string; others: string[]; labelOf: (id: string) => string }) {
   const compares = useQueries({ queries: others.map((b) => ({ queryKey: ['compare', a, b], queryFn: () => api.compare(a, b) })) })
   // scénáře kvůli popisu „čím se běh liší od A“ (stejný klíč jako hlavní stránka -> z cache)
   const details = useQueries({ queries: [a, ...others].map((id) => ({ queryKey: ['run', id], queryFn: () => api.run(id) })) })
+  // názvy dodavatelů a regionů každého běhu z jeho vlastních dat (jiná firma = jiné názvy pro stejné ID)
+  const names = useQueries({ queries: [a, ...others].map((id) => namesQuery(id)) })
   const diffOf = (i: number) => {
     const sa = details[0].data?.scenario, sb = details[i].data?.scenario
-    if (!sa || !sb) return null
-    const changes = scenarioDiff(sa, sb, name)
+    if (!sa || !sb || !names[0].data || !names[i].data) return null
+    const changes = scenarioDiff(sa, sb, nameFrom(names[0].data), nameFrom(names[i].data))
     return changes.length ? changes.join(' · ') : 'stejné parametry jako A'
   }
   const cfs = useQueries({ queries: [a, ...others].map((id) => ({ queryKey: ['counterfactual', id], queryFn: () => api.counterfactual(id) })) })
@@ -183,12 +185,12 @@ function Comparison({ a, others, labelOf, name }: { a: string; others: string[];
         </ResponsiveContainer>
         <Legend items={runs.map((r) => ({ label: r.name, color: r.color }))} />
       </Panel>
-      <Panel icon={Globe} title="Každý běh proti světu bez událostí" subtitle="Čárkovaně je stejný svět, ve kterém se příčiny nestaly. Všechny grafy mají stejné měřítko.">
-        {cfFailed ? <ErrorNote title="Svět bez událostí se nepodařilo načíst" error={cfFailed.error} />
-          : cfs.some((q) => !q.data) ? <Loading title="Načítám světy bez událostí" />
+      <Panel icon={Globe} title="Každý běh proti světu bez příčin" subtitle="Čárkovaně je stejný svět, ve kterém se příčiny nestaly (falešné stopy v něm zůstávají). Všechny grafy mají stejné měřítko.">
+        {cfFailed ? <ErrorNote title="Svět bez příčin se nepodařilo načíst" error={cfFailed.error} />
+          : cfs.some((q) => !q.data) ? <Loading title="Načítám světy bez příčin" />
           : <>
             <div className="grid-2">{runs.map((r, i) => <Worlds key={r.id} title={r.name} color={r.color} rows={cfs[i].data!} domain={domain} />)}</div>
-            <Legend items={[{ label: 'S událostmi (barva běhu)', color: 'var(--series-1)' }, { label: 'Bez událostí', color: 'var(--text-tertiary)' }]} />
+            <Legend items={[{ label: 'S událostmi (barva běhu)', color: 'var(--series-1)' }, { label: 'Bez příčin', color: 'var(--text-tertiary)' }]} />
           </>}
       </Panel>
     </>
@@ -204,9 +206,9 @@ export default function LabPage() {
   const others = (runs.data ?? []).filter((r) => r.run_id !== runId)
   const compared = compareRunIds.filter((id) => id !== runId).slice(0, MAX_COMPARED)
   const comparing = compared.length > 0
-  const runLabel = (id: string) => {
+  const labelOfRun = (id: string) => {
     const meta = (runs.data ?? []).find((r) => r.run_id === id)
-    return meta ? `${scenarioLabel(meta.scenario_id)}, ${runTime(meta)}, kód ${id.split('-').pop()}${outdatedSuffix(meta)}` : id
+    return meta ? runLabel(meta, { withCode: true }) : id
   }
   // režim přežije odchod ze stránky (po návratu na běžící křivku nemusíte znovu přepínat)
   const [mode, setModeState] = useState<'ab' | 'curve'>(() => lastMode)
@@ -233,12 +235,12 @@ export default function LabPage() {
           <MultiSelect aria-label="Porovnat s běhy" placeholder={comparing ? 'Přidat další běh' : 'Nebo porovnat s už hotovými běhy'} w={{ base: '100%', sm: 520 }}
             clearable searchable withScrollArea={false} classNames={{ dropdown: 'run-dropdown' }} maxValues={MAX_COMPARED}
             value={compared} onChange={setCompareRunIds}
-            data={others.map((r) => ({ value: r.run_id, label: runLabel(r.run_id) }))} />
+            data={others.map((r) => ({ value: r.run_id, label: labelOfRun(r.run_id) }))} />
           {comparing && <Button variant="default" onClick={() => setCompareRunIds([])}>Zrušit porovnání</Button>}
           <span className="hint">Až {MAX_COMPARED} běhů najednou.</span>
         </div>
       )}
-      {mode === 'ab' && comparing && <Comparison a={runId} others={compared} labelOf={runLabel} name={names.name} />}
+      {mode === 'ab' && comparing && <Comparison a={runId} others={compared} labelOf={labelOfRun} />}
     </>
   )
 }

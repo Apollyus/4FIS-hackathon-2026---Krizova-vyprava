@@ -126,7 +126,11 @@ def score(answer: dict, run_dir: Path) -> dict:
         gap = truth.get("counterfactual", {}).get("gap_pct")
         est = answer.get("impact_estimate_pct")
         if gap is not None and est is not None:
-            notes.append(f"Odhad dopadu {est} % vs. kontrafaktuál {gap} % (neboduje se).")
+            # agent má kladné číslo jako POKLES (agent.py), pravda má pokles záporný (gap = skutečnost - svět bez příčin)
+            def change(drop_pct: float) -> str:
+                return f"pokles o {abs(drop_pct):.1f} %" if drop_pct >= 0 else f"nárůst o {abs(drop_pct):.1f} %"
+            notes.append(f"Odhad dopadu agenta: {change(float(est))}; skutečnost proti světu bez příčin: "
+                         f"{change(-float(gap))} (neboduje se).")
     else:  # no_event: správně je "none"
         b["cause_type"] = WEIGHTS["cause_type"] if a_type == "none" else 0.0
         b["entity"] = WEIGHTS["entity"] if a_entity is None else 0.0

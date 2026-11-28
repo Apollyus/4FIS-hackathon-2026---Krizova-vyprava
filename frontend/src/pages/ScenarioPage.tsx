@@ -13,6 +13,7 @@ import { COMPANY_FIELDS, EVENT_KINDS, brokenEvents, describeChanges, entityLabel
 import { CREATE_KEY, STORY_KEY, useLastMutation } from '../generation.ts'
 import { useRunState } from '../RunState.tsx'
 import { sameJson } from '../scenarioDiff.ts'
+import { DIFFICULTY_OPTIONS, SCENARIO_LABEL } from '../labels.ts'
 
 const QUICK_EXAMPLES = [
   { label: 'Pozdní dodávky', text: 'Síť 20 prodejen v 5 regionech, data za rok 2025. Od května začne dodavatel mléčných výrobků postupně dodávat pozdě, až o 8 dní. Zároveň běží reklamní kampaň.' },
@@ -30,7 +31,6 @@ const EDIT_EXAMPLES = [
   'Odeber všechny události',
 ]
 
-const EXAMPLE_LABEL: Record<string, string> = { supplier_delay: 'Zpoždění dodavatele', price_war: 'Cenová válka', combo: 'Kombinace', no_event: 'Nic se nestalo' }
 const STATUS = {
   supported: { tone: 'green', label: 'Rozumím celému zadání' },
   partial: { tone: 'amber', label: 'Rozumím jen části, zkontrolujte parametry' },
@@ -174,7 +174,7 @@ export default function ScenarioPage() {
             <Button loading={quickPending} disabled={!quickText.trim()} onClick={() => runQuick(quickText)} rightSection={<ArrowRight size={15} />}>Vytvořit data</Button>
           </div>
         </Panel>
-        {quickPending && <Loading timer since={quickState?.submittedAt} title="Simuluji firmu a vytvářím dataset" text="Počítá se i svět bez událostí a 13 kontrol konzistence. Můžete mezitím přejít jinam, generování poběží dál." />}
+        {quickPending && <Loading timer since={quickState?.submittedAt} title="Simuluji firmu a vytvářím dataset" text="Počítá se i svět bez příčin a 13 kontrol konzistence. Můžete mezitím přejít jinam, generování poběží dál." />}
         {quickState?.status === 'error' && <ErrorNote title="Data se nepodařilo vytvořit" error={quickState.error} onRetry={() => runQuick(quickState.variables ?? quickText)} />}
         {quickResult && !quickPending && (
           <Panel title="Data jsou vytvořená" subtitle="Takhle jsme zadání pochopili:">
@@ -205,7 +205,7 @@ export default function ScenarioPage() {
                 {examples.data.map((example) => (
                   <button type="button" className="pill" key={example.scenario_id} aria-pressed={scenario.scenario_id === example.scenario_id}
                     onClick={() => { replaceScenario(structuredClone(example)); setStory(example.interpretation.source_text); setInterpreted(false); setLastEdit(null) }}>
-                    {EXAMPLE_LABEL[example.scenario_id] ?? example.scenario_id}
+                    {SCENARIO_LABEL[example.scenario_id] ?? example.scenario_id}
                   </button>
                 ))}
               </div>
@@ -250,7 +250,7 @@ export default function ScenarioPage() {
                 <PeriodStart key={revision} value={scenario.period.start} onCommit={(start) => update((s) => ({ ...s, period: { ...s.period, start } }))} />
                 <NumberInput label="Délka období (dny)" min={28} max={730} value={scenario.period.days} onChange={(v) => update((s) => ({ ...s, period: { ...s.period, days: Number(v) || 180 } }))} />
                 <Select label="Obtížnost" allowDeselect={false} value={scenario.difficulty}
-                  data={[{ value: 'easy', label: 'Lehká' }, { value: 'medium', label: 'Střední' }, { value: 'hard', label: 'Těžká' }]}
+                  data={DIFFICULTY_OPTIONS}
                   onChange={(v) => v && update((s) => ({ ...s, difficulty: v as Scenario['difficulty'] }))} />
                 <NumberInput label="Číslo náhody (seed)" value={scenario.seed} onChange={(v) => update((s) => ({ ...s, seed: Number(v) || 0 }))} />
                 {COMPANY_FIELDS.map((f) => (
