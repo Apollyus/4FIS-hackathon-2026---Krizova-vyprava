@@ -6,6 +6,7 @@ import { useState } from 'react'
 import { clearSavedCharts } from './CustomCharts.tsx'
 import { api } from '../api/client.ts'
 import type { CleanupResult } from '../api/types.ts'
+import { SHOW_BLIND_SCENARIOS } from '../features.ts'
 import { decimal } from '../format.ts'
 import { useRunState } from '../RunState.tsx'
 import { ErrorNote, Note, Panel } from './ui.tsx'
@@ -49,12 +50,12 @@ export default function Cleanup() {
   })
   const close = () => { if (!remove.isPending) { setAsking(false); remove.reset() } }
   return (
-    <Panel icon={Trash2} title="Údržba" subtitle="Smaže všechny vygenerované běhy a jejich exporty. Slepé scénáře pro stránku Agent zůstanou.">
+    <Panel icon={Trash2} title="Údržba" subtitle={`Smaže všechny vygenerované běhy a jejich exporty.${SHOW_BLIND_SCENARIOS ? ' Slepé scénáře pro stránku Agent zůstanou.' : ''}`}>
       {result && <CleanupNote result={result} />}
       <div><Button variant="light" color="red" leftSection={<Trash2 size={14} />} disabled={!count} onClick={() => { remove.reset(); setAsking(true) }}>Smazat vše</Button></div>
       <Modal opened={asking} onClose={close} centered radius="xl" title="Smazat všechny běhy?" withCloseButton={!remove.isPending}>
         <div className="stack">
-          <p className="body-text">Nenávratně se smaže běhů: <b>{count}</b>, včetně jejich dat a exportů. Slepé scénáře zůstanou. Nová data si můžete kdykoli vygenerovat na stránce Scénář.</p>
+          <p className="body-text">Nenávratně se smaže běhů: <b>{count}</b>, včetně jejich dat a exportů.{SHOW_BLIND_SCENARIOS ? ' Slepé scénáře zůstanou.' : ''} Nová data si můžete kdykoli vygenerovat na stránce Scénář.</p>
           {remove.isError && <ErrorNote title="Mazání se nepodařilo" error={remove.error} />}
           <div className="row end">
             <Button variant="default" onClick={close} disabled={remove.isPending}>Zrušit</Button>

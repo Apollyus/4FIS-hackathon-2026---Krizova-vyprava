@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../api/client.ts'
 import AgentRunner from '../components/AgentRunner.tsx'
 import { NoCaseYet, useDemo } from '../components/Demo.tsx'
+import { SHOW_BLIND_SCENARIOS } from '../features.ts'
 import { Empty, ErrorNote, Loading, Note, PageHeader, Panel, Tag } from '../components/ui.tsx'
 import { causeLabel, longDate, pct } from '../format.ts'
 import { runLabel, useNames } from '../names.ts'
@@ -203,10 +204,10 @@ export default function AgentPage() {
   }
   return (
     <>
-      <PageHeader icon={Bot} title="Agent" subtitle="AI agent hledá v datech, co se ve firmě stalo. Pracuje s případem vybraným vpravo nahoře, nebo se slepými scénáři.">
-        <SegmentedControl value={mode} onChange={setMode} data={[{ value: 'case', label: 'Vybraný případ' }, { value: 'blind', label: 'Slepé scénáře' }]} />
+      <PageHeader icon={Bot} title="Agent" subtitle={`AI agent hledá v datech, co se ve firmě stalo. Pracuje s případem vybraným vpravo nahoře${SHOW_BLIND_SCENARIOS ? ', nebo se slepými scénáři' : ''}.`}>
+        {SHOW_BLIND_SCENARIOS && <SegmentedControl value={mode} onChange={setMode} data={[{ value: 'case', label: 'Vybraný případ' }, { value: 'blind', label: 'Slepé scénáře' }]} />}
       </PageHeader>
-      {mode === 'case' ? <CurrentCase /> : <BlindSet />}
+      {SHOW_BLIND_SCENARIOS && mode === 'blind' ? <BlindSet /> : <CurrentCase />}
     </>
   )
 }
