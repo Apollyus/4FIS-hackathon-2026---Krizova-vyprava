@@ -240,3 +240,12 @@ def test_same_text_same_scenario_on_every_endpoint(monkeypatch):
     b = client.post("/api/scenario/from-text", json=text).json()
     for key in ("seed", "difficulty", "company", "period", "events"):
         assert a[key] == b[key], key
+
+
+def test_unsimulable_scenario_is_422_not_500(monkeypatch):
+    def boom(scenario, force=False):
+        raise ValueError("v regionu REG3 nejsou prodejny")
+    monkeypatch.setattr("story2data.pipeline.run", boom)
+    examples = client.get("/api/examples").json()
+    r = client.post("/api/runs", json={"scenario": examples[0]})
+    assert r.status_code == 422 and "REG3" in r.json()["detail"]

@@ -233,3 +233,17 @@ def test_edit_adds_city_without_shrinking():
     edited = story.edit_scenario("přidej prodejnu v Ostravě", sc)
     assert edited.company.n_regions >= 3 and edited.company.n_stores >= 6
     assert "Ostrava" in build_baseline(edited).stores["city"].tolist()
+
+
+def test_heuristic_counts_stores_per_city():
+    sc = story.scenario_from_story("Firma má dvě prodejny v Brně a jednu v Praze. Od března dodavatel nápojů dodává pozdě.")
+    assert (sc.company.n_regions, sc.company.n_stores) == (2, 3)
+    assert sorted(build_baseline(sc).stores["city"]) == ["Brno", "Brno", "Praha"]
+
+
+def test_unknown_category_is_reported_not_silently_dropped():
+    setup = {k: None for k in story._SETUP_SCHEMA["required"]} | {"notes": [], "categories": ["Elektronika", "Nápoje"]}
+    sc = story._apply_setup(setup, story.Scenario(scenario_id="x"))
+    assert sc.company.categories == ["Nápoje"]
+    sc = story._with_setup_unsupported(sc, setup)
+    assert sc.interpretation.status == "partial" and any("Elektronika" in p for p in sc.interpretation.unsupported_parts)

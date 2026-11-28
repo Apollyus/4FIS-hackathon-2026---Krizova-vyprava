@@ -265,6 +265,8 @@ def create_run(body: RunIn) -> dict:
         return {"run_id": result["run_id"], "checks": result["checks"], "timings": result["timings"]}
     except NotImplementedError as exc:
         raise unavailable(exc) from exc
+    except ValueError as exc:                  # scénář nejde nasimulovat (např. region bez prodejen): 422, ne 500
+        raise HTTPException(422, f"Scénář nejde nasimulovat: {exc}") from exc
 
 
 @app.get("/api/blind")
