@@ -651,7 +651,7 @@ def _events_heuristic(text: str, sc: Scenario, baseline: Baseline) -> Scenario:
                 ev["ramp_days"] = 0 if window else ramp
                 # běžný vzorec firmy (sezóna, „v prosinci nad průměrem“) = kulisa, ne mimořádná příčina
                 seasonal = _has(t, ["sezon", "leto", "lete", "letn", "zim", "kazdy rok", "pravideln", "vikend",
-                                    "prumer", "obvykl", "bezne", "typick"])
+                                    "nad prumer", "pod prumer", "kazdorocn", "bezne"])
                 ev["role"] = "background" if seasonal else "cause"
                 if duration is None and _has(t, ["black friday", "cyber monday"]):
                     ev["duration_days"] = 1
