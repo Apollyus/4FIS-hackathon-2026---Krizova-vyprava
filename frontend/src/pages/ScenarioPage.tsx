@@ -193,17 +193,19 @@ export default function ScenarioPage() {
         examples.isError ? <ErrorNote title="Vzorové scénáře se nepodařilo načíst" error={examples.error} onRetry={() => void examples.refetch()} />
           : !examples.data || !scenario ? <Loading title="Načítám scénáře" />
           : <>
-            {differsFromSelected && (
-              <Note tone="neutral" title="Formulář neobsahuje scénář vybraného případu">
-                Vpravo nahoře je vybraný jiný případ, než jaký je tu rozpracovaný. Data se vytvoří z formuláře.
-                <div className="row" style={{ marginTop: 8 }}><Button size="compact-sm" variant="default" onClick={loadSelected}>Načíst scénář vybraného případu</Button></div>
-              </Note>
-            )}
             <Panel icon={MessageSquareText} title="1. Příběh" subtitle="Vyberte vzor, nebo popište vlastní situaci a nechte ji převést na parametry.">
+              {/* nenápadně: psát nový scénář, když je nahoře vybraný jiný případ, je běžné; jakmile uživatel
+                  na formuláři pracuje (převod textu, úprava větou), nabídka zmizí */}
+              {differsFromSelected && !interpreted && !lastEdit && (
+                <div className="row">
+                  <span className="hint">Formulář je nový scénář, ne případ vybraný vpravo nahoře.</span>
+                  <Button size="compact-xs" variant="subtle" onClick={loadSelected}>Načíst scénář vybraného případu</Button>
+                </div>
+              )}
               <div className="row">
                 <span className="hint">Vzory:</span>
                 {examples.data.map((example) => (
-                  <button type="button" className="pill" key={example.scenario_id} aria-pressed={scenario.scenario_id === example.scenario_id}
+                  <button type="button" className="pill" key={example.scenario_id} aria-pressed={sameScenario(scenario, example)}
                     onClick={() => { replaceScenario(structuredClone(example)); setStory(example.interpretation.source_text); setInterpreted(false); setLastEdit(null) }}>
                     {SCENARIO_LABEL[example.scenario_id] ?? example.scenario_id}
                   </button>
@@ -212,7 +214,7 @@ export default function ScenarioPage() {
               <Textarea aria-label="Příběh firmy" autosize minRows={3} value={story} onChange={(e) => setStory(e.currentTarget.value)} />
               <Dictation disabled={interpret.isPending} onText={(text) => setStory((before) => joinText(examples.data.some((example) => example.interpretation.source_text === before) ? '' : before, text))} />
               <div className="row between">
-                <span className="hint">Nastaví firmu, období, obtížnost i události. Co text neuvádí, zůstane z formuláře níže.</span>
+                <span className="hint">Nastaví firmu, období, obtížnost i události. Firmu bere jen z textu, co neuvede, je výchozí. Seed, období a obtížnost zůstanou z formuláře, pokud je text neurčí.</span>
                 <Button variant="default" leftSection={<Sparkles size={14} />} loading={interpret.isPending} disabled={!story.trim() || edit.isPending} onClick={() => interpret.mutate()}>Převést na parametry</Button>
               </div>
               {interpret.isError && <ErrorNote title="Text se nepodařilo převést" error={interpret.error} />}

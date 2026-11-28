@@ -140,6 +140,7 @@ _SETUP_SCHEMA = {
 _SETUP_SYSTEM = """\
 Z českého popisu maloobchodní sítě vytáhni JEN nastavení simulace (velikost firmy, období, obtížnost).
 Události příběhu (zpoždění dodavatele, cenová válka, kampaň…) IGNORUJ – zpracuje je jiný krok.
+V notes o událostech NIC nepiš (ani že je ignoruješ) – uživatel by si myslel, že se zahodily.
 Co v textu není, nastav na null (doplní se výchozí hodnoty). Nevymýšlej čísla.
 - n_regions 1–8, n_stores 2–60, n_suppliers 2–30, n_categories 3–20, n_products 20–1000, n_customers 100–200000
 - period_start = začátek sledovaného období (např. „data za rok 2025“ -> 2025-01-01). NE začátek události.
