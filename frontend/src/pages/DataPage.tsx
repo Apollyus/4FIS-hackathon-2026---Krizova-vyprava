@@ -172,7 +172,8 @@ export default function DataPage() {
   const world = !!worldRunId(runId)
   const source = useMemo(() => dataSource(runId), [runId])
   const schema = useQuery({ queryKey: world ? ['schema', runId] : ['schema'], queryFn: source.schema })
-  const run = useQuery({ queryKey: ['run', runId], queryFn: source.run, enabled: !!runId })
+  // svět má jiný tvar odpovědi než api.run, nesmí sdílet klíč ['run', id] se Scénářem, Labem a Agentem
+  const run = useQuery({ queryKey: world ? ['world-run-data', runId] : ['run', runId], queryFn: source.run, enabled: !!runId })
   const tables = useQuery({ queryKey: ['tables', runId], queryFn: source.tables, enabled: !!runId })
   const [picked, setSelected] = useState<string | null>(null)
   // síť prodejen začíná zásobami, svět z jiného oboru první tabulkou událostí
