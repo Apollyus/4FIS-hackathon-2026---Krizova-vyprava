@@ -11,7 +11,10 @@ import { BrowserRouter } from 'react-router-dom'
 import App from './App.tsx'
 import { cssVariables, theme } from './theme.ts'
 
+// Data jednoho běhu se pro dané run_id nemění -> cache napořád. Seznamy a stav agenta ale můžou změnit
+// i jiné záložky, CLI nebo MCP: po 5 s zastarají a obnoví se při návratu do okna / dalším otevření.
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: 1 } } })
+for (const key of [['runs'], ['blind'], ['agent'], ['demo']]) queryClient.setQueryDefaults(key, { staleTime: 5_000 })
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

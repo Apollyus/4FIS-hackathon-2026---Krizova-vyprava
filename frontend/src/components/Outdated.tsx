@@ -6,9 +6,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import { api } from '../api/client.ts'
 import { useRunState } from '../RunState.tsx'
+import { RECREATE_KEY } from '../generation.ts'
 import { Note } from './ui.tsx'
 
-const RECREATE_KEY = ['generate', 'recreate'] as const   // skupina 'generate' -> indikátor generování v menu
 
 export function OutdatedBanner({ runId }: { runId: string }) {
   const queryClient = useQueryClient()

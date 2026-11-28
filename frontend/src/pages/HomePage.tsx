@@ -2,7 +2,7 @@
 import { Button, SimpleGrid } from '@mantine/core'
 import { ArrowRight, Bot, Database, FlaskConical, PenLine, PlayCircle, Search, SearchCheck } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { PageHeader, Panel, Tag } from '../components/ui.tsx'
 import { OpenDemoButton } from '../components/Demo.tsx'
 
@@ -31,6 +31,7 @@ const GLOSSARY: [string, string][] = [
 ]
 
 export default function HomePage() {
+  const { search } = useLocation()   // odkazy si nesou vybraný běh (?run=…), jinak by se ztratil
   return (
     <>
       <PageHeader icon={SearchCheck} title="Story2Data: od příběhu k datům"
@@ -42,7 +43,7 @@ export default function HomePage() {
             Například: „Síť 15 prodejen ve 4 regionech, data za první pololetí 2026. Od dubna začne dodavatel mléčných výrobků dodávat pozdě, až o 7 dní.“
           </p>
           <div className="row end">
-            <Button component={Link} to="/scenario" rightSection={<ArrowRight size={15} />}>Napsat příběh</Button>
+            <Button component={Link} to={{ pathname: '/scenario', search }} rightSection={<ArrowRight size={15} />}>Napsat příběh</Button>
           </div>
         </Panel>
         <Panel icon={PlayCircle} title="Nebo se nejdřív podívat na ukázku" subtitle="Předpřipravený příběh, jen pro představu, co aplikace umí. Je v aplikaci označený jako ukázka.">
@@ -67,7 +68,7 @@ export default function HomePage() {
               <p className="body-text">{what}</p>
               <div className="row between">
                 <Tag tone="neutral">{proves}</Tag>
-                <Link to={to} className="pill">{page} <ArrowRight size={13} aria-hidden /></Link>
+                <Link to={{ pathname: to, search }} className="pill">{page} <ArrowRight size={13} aria-hidden /></Link>
               </div>
             </div>
           ))}
@@ -78,7 +79,7 @@ export default function HomePage() {
             <b>Bonus: Agent.</b> AI agent dostane čtyři případy naslepo a přes datový nástroj hledá příčinu.
             Protože pravdu známe, jde jeho odpověď přesně obodovat.
           </p>
-          <Link to="/agent" className="pill">Agent <ArrowRight size={13} aria-hidden /></Link>
+          <Link to={{ pathname: '/agent', search }} className="pill">Agent <ArrowRight size={13} aria-hidden /></Link>
         </div>
       </Panel>
 

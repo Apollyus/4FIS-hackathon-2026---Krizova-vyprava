@@ -3,6 +3,7 @@ import { Button, Modal } from '@mantine/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Trash2 } from 'lucide-react'
 import { useState } from 'react'
+import { clearSavedCharts } from './CustomCharts.tsx'
 import { api } from '../api/client.ts'
 import type { CleanupResult } from '../api/types.ts'
 import { decimal } from '../format.ts'
@@ -40,6 +41,9 @@ export default function Cleanup() {
       clearRun()
       // data smazaných běhů nesmí zůstat v paměti prohlížeče (stejný scénář dostane stejné ID)
       queryClient.removeQueries({ predicate: (query) => !['runs', 'cleanup'].includes(String(query.queryKey[0])) })
+      // i výsledky generování, křivek dopadu a pokusů (odkazovaly by na smazané běhy) a AI grafy
+      queryClient.getMutationCache().clear()
+      clearSavedCharts()
       await queryClient.invalidateQueries({ queryKey: ['runs'] })
     },
   })

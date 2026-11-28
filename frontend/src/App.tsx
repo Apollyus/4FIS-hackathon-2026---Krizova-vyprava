@@ -20,7 +20,7 @@ import { DemoBanner, NoCaseYet, useDemo } from './components/Demo.tsx'
 import { OutdatedBanner, outdatedSuffix } from './components/Outdated.tsx'
 import { runTime, scenarioLabel } from './names.ts'
 import { api, setMockRun, USE_MOCK } from './api/client.ts'
-import { useGenerating, useLastGenerationFailed } from './generation.ts'
+import { useFollowGenerated, useGenerating, useLastGenerationFailed } from './generation.ts'
 
 const NAV = [
   { to: '/', label: 'Úvod', icon: House },
@@ -73,6 +73,7 @@ function Shell() {
   const isDemo = (id: string) => !!demo.data && id === demo.data.run_id
   const options = [...new Map((runs.data ?? []).map((run) => [run.run_id, run])).values()].map((run) => ({ value: run.run_id, label: (isDemo(run.run_id) ? `Ukázka: ${scenarioLabel(run.scenario_id)}` : `${scenarioLabel(run.scenario_id)}, ${runTime(run)}`) + outdatedSuffix(run) }))
   const selectRun = (id: string | null) => { if (id) { setRunId(id); if (USE_MOCK) setMockRun(id) } }
+  useFollowGenerated(setRunId)   // po dokončeném generování vybrat nový běh, ať je uživatel kdekoli
   const generation = useGenerationBadge(location.pathname.startsWith('/scenario'))
   const needsRun = ['/data', '/investigation', '/lab'].some((path) => location.pathname.startsWith(path))
   return (
