@@ -1,0 +1,118 @@
+{
+  "world_id": "posilovna",
+  "name": "FitZone",
+  "domain": "síť posiloven",
+  "description": "4 pobočky, ~3 500 členů, trenéři a skupinové lekce. Od září zdražila měsíční permanentka.",
+  "seed": 42,
+  "start": "2026-01-01",
+  "days": 334,
+  "tables": [
+    {
+      "name": "branches", "label": "Pobočky", "kind": "entity", "id_column": "branch_id", "id_prefix": "BR",
+      "rows": 4, "active_from": "opened_date",
+      "columns": [
+        {"name": "name", "kind": "text", "label": "Název", "cycle_values": ["Praha-Karlín", "Praha-Smíchov", "Brno", "Olomouc"]},
+        {"name": "city", "kind": "category", "label": "Město", "cycle_values": ["Praha", "Praha", "Brno", "Olomouc"]},
+        {"name": "outdoor_zone", "kind": "bool", "label": "Venkovní zóna", "cycle_values": ["false", "true", "false", "false"]},
+        {"name": "opened_date", "kind": "date", "label": "Otevřeno", "cycle_values": ["2019-03-01", "2021-09-01", "2018-01-15", "2026-05-01"]}
+      ]
+    },
+    {
+      "name": "members", "label": "Členové", "kind": "entity", "id_column": "member_id", "id_prefix": "M",
+      "rows": 3500, "active_from": "join_date", "active_to": "cancel_date", "ref_weight_column": "visits_per_week",
+      "columns": [
+        {"name": "full_name", "kind": "text", "text": "person_name", "label": "Jméno"},
+        {"name": "email", "kind": "text", "text": "email", "label": "E-mail"},
+        {"name": "phone", "kind": "text", "text": "phone", "label": "Telefon"},
+        {"name": "home_branch_id", "kind": "ref", "ref_table": "branches", "label": "Domovská pobočka"},
+        {"name": "segment", "kind": "category", "label": "Segment",
+         "choices": [{"value": "student", "weight": 35}, {"value": "dospělý", "weight": 55}, {"value": "senior", "weight": 10}]},
+        {"name": "membership_type", "kind": "category", "label": "Typ členství",
+         "choices": [{"value": "měsíční", "weight": 55}, {"value": "roční", "weight": 30}, {"value": "bez permanentky", "weight": 15}]},
+        {"name": "visits_per_week", "kind": "number", "label": "Návštěv týdně", "dist": "lognormal", "mean": 1.9, "sd": 0.8, "min": 0.3, "max": 6, "decimals": 1},
+        {"name": "join_date", "kind": "date", "label": "Registrace", "start_offset_days": -900, "end_offset_days": 300,
+         "month_weights": [2, 1.2, 1, 1, 1, 0.8, 0.7, 0.7, 1.3, 1, 1, 0.8]},
+        {"name": "cancel_date", "kind": "date", "label": "Zrušení", "after": "join_date", "dist": "lognormal", "mean": 220, "sd": 180, "min": 20, "max": 1500, "null_pct": 55}
+      ]
+    },
+    {
+      "name": "trainers", "label": "Trenéři", "kind": "entity", "id_column": "trainer_id", "id_prefix": "TR",
+      "rows": 25, "ref_weight_column": "popularity",
+      "columns": [
+        {"name": "full_name", "kind": "text", "text": "person_name", "label": "Jméno"},
+        {"name": "branch_id", "kind": "ref", "ref_table": "branches", "label": "Pobočka"},
+        {"name": "specialization", "kind": "category", "label": "Specializace",
+         "choices": [{"value": "spinning", "weight": 3}, {"value": "jóga", "weight": 3}, {"value": "crossfit", "weight": 2}, {"value": "pilates", "weight": 2}, {"value": "osobní trénink", "weight": 4}]},
+        {"name": "hourly_rate", "kind": "integer", "label": "Hodinová sazba (Kč)", "dist": "normal", "mean": 450, "sd": 90, "min": 250, "max": 800},
+        {"name": "popularity", "kind": "number", "label": "Oblíbenost", "dist": "lognormal", "mean": 1, "sd": 0.6, "min": 0.2, "max": 5}
+      ]
+    },
+    {
+      "name": "visits", "label": "Návštěvy", "kind": "fact", "id_column": "visit_id", "id_prefix": "V",
+      "per_table": "members", "per_row_daily_rate": 0.142857,
+      "weekday_profile": [1.15, 1.15, 1.1, 1.1, 1.0, 0.7, 0.6],
+      "month_profile": [1.35, 1.15, 1.0, 1.0, 0.95, 0.9, 1.0, 1.0, 1.05, 1.0, 1.0, 0.85],
+      "hour_profile": [0, 0, 0, 0, 0, 0, 6, 7, 5, 2, 1.5, 1.5, 2, 1.5, 1.5, 2, 4, 9, 10, 8, 4, 2, 0.5, 0],
+      "columns": [
+        {"name": "member_id", "kind": "ref", "ref_table": "members", "label": "Člen"},
+        {"name": "branch_id", "kind": "copy", "source": "member_id.home_branch_id", "label": "Pobočka"},
+        {"name": "check_out", "kind": "end_time", "label": "Odchod", "dist": "normal", "mean": 80, "sd": 25, "min": 15, "max": 240}
+      ]
+    },
+    {
+      "name": "class_bookings", "label": "Rezervace lekcí", "kind": "fact", "id_column": "booking_id", "id_prefix": "B",
+      "daily_rows": 140,
+      "weekday_profile": [1.2, 1.2, 1.1, 1.1, 0.9, 0.6, 0.4],
+      "month_profile": [1.3, 1.15, 1.0, 1.0, 0.95, 0.85, 0.8, 0.8, 1.05, 1.0, 1.0, 0.85],
+      "hour_profile": [0, 0, 0, 0, 0, 0, 4, 4, 2, 1, 1, 0, 1, 0, 0, 1, 2, 5, 6, 5, 2, 0, 0, 0],
+      "columns": [
+        {"name": "member_id", "kind": "ref", "ref_table": "members", "label": "Člen"},
+        {"name": "trainer_id", "kind": "ref", "ref_table": "trainers", "label": "Trenér"},
+        {"name": "class_type", "kind": "copy", "source": "trainer_id.specialization", "label": "Lekce"},
+        {"name": "status", "kind": "category", "label": "Stav",
+         "choices": [{"value": "přišel", "weight": 85}, {"value": "nepřišel", "weight": 12}, {"value": "pořadník", "weight": 3}]}
+      ]
+    },
+    {
+      "name": "payments", "label": "Platby", "kind": "fact", "id_column": "payment_id", "id_prefix": "PAY",
+      "per_table": "members", "per_row_daily_rate": 0.0333,
+      "columns": [
+        {"name": "member_id", "kind": "ref", "ref_table": "members", "label": "Člen"},
+        {"name": "membership_type", "kind": "copy", "source": "member_id.membership_type", "label": "Typ členství"},
+        {"name": "amount", "kind": "number", "label": "Částka (Kč)", "mean": 990, "sd": 0, "decimals": 0}
+      ]
+    }
+  ],
+  "effects": [
+    {"id": "summer", "label": "Letní útlum (kromě pobočky s venkovní zónou)", "role": "background", "table": "visits",
+     "kind": "rate", "factor": 0.7, "start": "2026-07-01", "end": "2026-08-31",
+     "where": [{"column": "branch_id", "op": "ne", "value": "BR0002"}]},
+    {"id": "noshow_morning", "label": "Ráno chodí na lekce méně lidí (no-show ~25 %)", "role": "background", "table": "class_bookings",
+     "kind": "share", "column": "status", "share_value": "nepřišel", "share": 0.25, "where": [{"column": "hour", "op": "lt", "value": "10"}]},
+    {"id": "noshow_evening", "label": "Večer no-show ~10 %", "role": "background", "table": "class_bookings",
+     "kind": "share", "column": "status", "share_value": "nepřišel", "share": 0.10, "where": [{"column": "hour", "op": "gte", "value": "16"}]},
+    {"id": "spinning_waitlist", "label": "Spinning je skoro vždy plný – častěji pořadník", "role": "background", "table": "class_bookings",
+     "kind": "share", "column": "status", "share_value": "pořadník", "share": 0.3, "where": [{"column": "class_type", "op": "eq", "value": "spinning"}]},
+    {"id": "annual_price", "label": "Roční permanentka stojí 9 900 Kč", "role": "background", "table": "payments",
+     "kind": "value", "column": "amount", "factor": 10, "where": [{"column": "membership_type", "op": "eq", "value": "roční"}]},
+    {"id": "annual_pays_rarely", "label": "Roční členové platí jen jednou za rok", "role": "background", "table": "payments",
+     "kind": "rate", "factor": 0.083, "where": [{"column": "membership_type", "op": "eq", "value": "roční"}]},
+    {"id": "no_pass", "label": "Bez permanentky se neplatí předplatné", "role": "background", "table": "payments",
+     "kind": "rate", "factor": 0, "where": [{"column": "membership_type", "op": "eq", "value": "bez permanentky"}]},
+    {"id": "price_up", "label": "Zdražení měsíční permanentky z 990 na 1 190 Kč", "role": "cause", "table": "payments",
+     "kind": "value", "column": "amount", "factor": 1.202, "start": "2026-09-01",
+     "where": [{"column": "membership_type", "op": "eq", "value": "měsíční"}]},
+    {"id": "students_leave", "label": "Po zdražení přestávají chodit studenti s měsíční permanentkou", "role": "cause", "table": "visits",
+     "kind": "rate", "factor": 0.6, "start": "2026-09-01", "ramp_days": 30,
+     "where": [{"column": "member_id.segment", "op": "eq", "value": "student"}, {"column": "member_id.membership_type", "op": "eq", "value": "měsíční"}]}
+  ],
+  "data_issues": [
+    {"table": "members", "kind": "duplicate", "pct": 2},
+    {"table": "members", "column": "phone", "kind": "missing", "pct": 4},
+    {"table": "members", "column": "email", "kind": "typo", "pct": 2},
+    {"table": "visits", "column": "check_out", "kind": "missing", "pct": 3}
+  ],
+  "notes": [],
+  "unsupported_parts": [],
+  "source_text": "Síť posiloven FitZone: Praha-Karlín, Praha-Smíchov (s venkovní zónou), Brno a Olomouc (otevřená až v květnu). Asi 3 500 členů, měsíční i roční permanentky. Špička ve všední dny 17–19 h, ráno menší vlna v 6–8 h, víkendy klidnější. V lednu boom nových členů, v létě útlum kromě Smíchova. ~25 trenérů, spinning je skoro vždy plný a má pořadník, no-show u ranních lekcí ~25 %, u večerních ~10 %. Od září zdražila měsíční permanentka z 990 na 1 190 Kč a odcházejí hlavně studenti. Chybí telefony, překlepy v e-mailech, duplicitní členové, u části návštěv chybí odchod."
+}

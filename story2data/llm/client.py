@@ -37,11 +37,11 @@ def provider() -> str:
     return _env()[0]
 
 
-def complete_json(system: str, user: str, json_schema: dict, timeout_s: float = 30.0) -> dict:
+def complete_json(system: str, user: str, json_schema: dict, timeout_s: float = 30.0, max_tokens: int = 8000) -> dict:
     """Vrátí JSON odpovídající json_schema (structured output / tool use)."""
     prov, model = _env()
     if prov == "anthropic":
-        return _anthropic(system, user, json_schema, model or DEFAULT_ANTHROPIC_MODEL, timeout_s)
+        return _anthropic(system, user, json_schema, model or DEFAULT_ANTHROPIC_MODEL, timeout_s, max_tokens)
     if prov == "openai":
         if not model:
             raise LLMUnavailable("LLM_PROVIDER=openai vyžaduje LLM_MODEL")
@@ -49,7 +49,7 @@ def complete_json(system: str, user: str, json_schema: dict, timeout_s: float = 
     raise LLMUnavailable(f"LLM vypnuté (LLM_PROVIDER={prov or 'none'})")
 
 
-def _anthropic(system: str, user: str, schema: dict, model: str, timeout_s: float) -> dict:
+def _anthropic(system: str, user: str, schema: dict, model: str, timeout_s: float, max_tokens: int = 8000) -> dict:
     try:
         import anthropic
     except ImportError as e:
@@ -60,7 +60,7 @@ def _anthropic(system: str, user: str, schema: dict, model: str, timeout_s: floa
         # fallbacks="default": při odmítnutí bezpečnostním klasifikátorem zkusí API jiný model
         resp = client.beta.messages.create(
             model=model,
-            max_tokens=8000,
+            max_tokens=max_tokens,
             system=system,
             messages=[{"role": "user", "content": user}],
             output_config={"format": {"type": "json_schema", "schema": schema}},

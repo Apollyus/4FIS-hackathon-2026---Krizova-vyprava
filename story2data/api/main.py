@@ -33,6 +33,11 @@ from story2data.schema import TABLES
 
 app = FastAPI(title="Story2Data API")
 
+# obecný svět z libovolného oboru (samostatný router, viz story2data/world/)
+from story2data.world.api import router as world_router  # noqa: E402
+
+app.include_router(world_router)
+
 
 # ---------- helpers ----------
 def to_json(obj: Any) -> Any:

@@ -1,0 +1,117 @@
+"""Obecný svět (story2data/world): spec, generátor, pipeline, převod textu, API."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+
+import pytest
+
+from story2data.world import interpret
+from story2data.world.generate import generate
+from story2data.world.pipeline import run, run_path
+from story2data.world.spec import WorldSpec
+
+
+def _load(name: str) -> WorldSpec:
+    return WorldSpec.model_validate_json((interpret.WORLDS_DIR / f"{name}.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def runs(tmp_path, monkeypatch):
+    from story2data import config
+    monkeypatch.setattr(config, "RUNS_DIR", tmp_path)
+    return tmp_path
+
+
+@pytest.mark.parametrize("name", ["posilovna", "eshop"])
+def test_examples_are_valid_and_pass_all_checks(name, runs):
+    spec = _load(name)
+    assert spec.problems() == []
+    r = run(spec, force=True)
+    failed = [c for c in r["checks"] if not c["passed"]]
+    assert not failed, failed
+    truth = json.loads((run_path(r["meta"]["run_id"]) / "_truth" / "ground_truth.json").read_text())
+    assert truth["causes"] and truth["counterfactual"]
+
+
+def test_counterfactual_shares_randomness_until_cause():
+    spec = _load("posilovna")
+    a = generate(spec).tables["visits"]
+    b = generate(spec.counterfactual(), bound_spec=spec).tables["visits"]
+    cut = dt.date(2026, 9, 1)
+    assert a[a.date < cut].reset_index(drop=True).equals(b[b.date < cut].reset_index(drop=True))
+    assert len(a[a.date >= cut]) < len(b[b.date >= cut])          # studenti po zdražení chodí méně
+
+
+def test_entity_validity_window_blocks_facts():
+    v = generate(_load("posilovna")).tables["visits"]
+    assert v[v.branch_id == "BR0004"].date.min() >= dt.date(2026, 5, 1)    # Olomouc otevřena až v květnu
+
+
+def test_child_facts_inherit_parent_date_and_effects_hit_subset():
+    g = generate(_load("eshop")).tables
+    orders, items = g["orders"], g["order_items"]
+    joined = items.merge(orders[["order_id", "date", "time"]], on="order_id", suffixes=("", "_o"))
+    assert len(joined) == len(items) and (joined.date == joined.date_o).all() and (joined.time == joined.time_o).all()
+    ret = items.groupby("category")["returned"].mean()
+    assert ret["mlýnky"] > 0.08 and ret.drop("mlýnky").max() < 0.05
+    bf = orders.groupby("date").size()
+    assert bf[dt.date(2026, 11, 27)] > 3 * bf.median()
+
+
+def test_problems_explain_bad_specs():
+    spec = _load("eshop")
+    bad = json.loads(spec.model_dump_json())
+    bad["tables"][2]["columns"][0]["ref_table"] = "neexistuje"
+    bad["effects"][0]["where"][0]["column"] = "customer_id.nic"
+    bad["data_issues"].append({"table": "orders", "column": "customer_id", "kind": "missing", "pct": 5})
+    msgs = " ".join(WorldSpec.model_validate(bad).problems())
+    assert "'neexistuje' musí být entita" in msgs and "customer_id.nic" in msgs and "klíč" in msgs
+
+
+def test_formula_rejects_code():
+    from story2data.world.spec import formula_names
+    with pytest.raises(ValueError):
+        formula_names("__import__('os').system('x')")
+    assert formula_names("quantity * unit_price") == ["quantity", "unit_price"]
+
+
+def test_interpret_parses_llm_json_and_retries(monkeypatch):
+    good = _load("eshop").model_dump(mode="json", exclude={"source_text"})
+    broken = dict(good, tables=[])
+    answers = [{"world_json": json.dumps(broken)}, {"world_json": json.dumps(good)}]
+    seen = []
+    monkeypatch.setattr(interpret, "complete_json", lambda s, u, j, **kw: (seen.append(u), answers.pop(0))[1])
+    spec = interpret.world_from_text("e-shop s kávou")
+    assert spec.name == "Zrnko" and spec.source_text == "e-shop s kávou"
+    assert len(seen) == 2 and "Byla neplatná" in seen[1]
+
+
+def test_interpret_without_llm_falls_back_to_closest_example(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "none")
+    spec = interpret.world_from_text("Síť posiloven s trenéry a permanentkami")
+    assert spec.world_id == "posilovna" and "LLM není k dispozici" in spec.notes[0]
+
+
+def test_world_api_end_to_end(runs):
+    from fastapi.testclient import TestClient
+
+    from story2data.api.main import app
+    c = TestClient(app)
+    ex = c.get("/api/world/examples").json()
+    spec = next(s for s in ex if s["world_id"] == "eshop")
+    assert c.post("/api/world/validate", json={"spec": spec}).json()["problems"] == []
+    r = c.post("/api/world/runs", json={"spec": spec}).json()
+    rid = r["meta"]["run_id"]
+    assert [x["run_id"] for x in c.get("/api/world/runs").json()] == [rid]
+    tables = {t["name"]: t for t in c.get(f"/api/world/runs/{rid}/tables").json()}
+    assert tables["order_items"]["parent"] == "orders" and tables["customers"]["rows"] > 2000
+    rows = c.get(f"/api/world/runs/{rid}/tables/orders?limit=5").json()
+    assert len(rows) == 5 and {"order_id", "date", "time", "carrier"} <= set(rows[0])
+    q = c.post(f"/api/world/runs/{rid}/sql", json={"query": "SELECT carrier, COUNT(*) FROM orders GROUP BY carrier"}).json()
+    assert len(q["rows"]) == 3
+    assert c.post(f"/api/world/runs/{rid}/sql", json={"query": "DELETE FROM orders"}).status_code == 422
+    truth = c.get(f"/api/world/runs/{rid}/truth").json()
+    assert truth["weekly"] and truth["causes"] == ["ppl_outage_switch", "ppl_outage_cancel"]
+    assert c.get(f"/api/world/runs/{rid}/export.zip").status_code == 200
+    assert c.get("/api/world/runs/../../etc/tables").status_code == 404
