@@ -3,8 +3,8 @@ import { ActionIcon, AppShell, Badge, Burger, Group, Loader, Select, useComputed
 import { useDisclosure } from '@mantine/hooks'
 import { useQuery } from '@tanstack/react-query'
 import { Bot, Database, FlaskConical, House, Moon, PenLine, Search, SearchCheck, Settings, Sun } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
-import { Link, NavLink, Route, Routes, useLocation } from 'react-router-dom'
+import { useEffect, useRef, useState, useCallback } from 'react'
+import { Link, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 
 import AgentPage from './pages/AgentPage.tsx'
 import HomePage from './pages/HomePage.tsx'
@@ -73,7 +73,18 @@ function Shell() {
   const isDemo = (id: string) => !!demo.data && id === demo.data.run_id
   const options = [...new Map((runs.data ?? []).map((run) => [run.run_id, run])).values()].map((run) => ({ value: run.run_id, label: runLabel(run, { demoRunId: demo.data?.run_id }) }))
   const selectRun = (id: string | null) => { if (id) { setRunId(id); if (USE_MOCK) setMockRun(id) } }
-  useFollowGenerated(setRunId)   // po dokončeném generování vybrat nový běh, ať je uživatel kdekoli
+  // po dokončeném generování vybrat nový běh, ať je uživatel kdekoli. Čte SKUTEČNOU aktuální adresu
+  // (window.location), ne tu z posledního vykreslení: když Scénář mezitím přešel na Data, zůstane se na Datech
+  // (setRunId by adresu složil vůči staré stránce a vrátil uživatele zpět na Scénář).
+  const navigate = useNavigate()
+  const followRun = useCallback((id: string) => {
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('run') === id) return
+    params.set('run', id)
+    params.delete('compare')
+    navigate({ pathname: window.location.pathname, search: `?${params}` })
+  }, [navigate])
+  useFollowGenerated(followRun)
   const generation = useGenerationBadge(location.pathname.startsWith('/scenario'))
   const needsRun = ['/data', '/investigation', '/lab'].some((path) => location.pathname.startsWith(path))
   return (
