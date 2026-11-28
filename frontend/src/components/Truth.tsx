@@ -1,11 +1,11 @@
-// „Odhalit pravdu“: porovnání detekce se skrytou pravdou a dopad proti světu bez příčin (falešné stopy v něm zůstávají).
+// „Vyhodnotit analýzu“: porovnání závěru analýzy se scénářem a dopad proti světu bez příčin (falešné stopy v něm zůstávají).
 import { Button, Table } from '@mantine/core'
 import { useQuery } from '@tanstack/react-query'
-import { Eye, Scale } from 'lucide-react'
+import { ClipboardCheck, Scale } from 'lucide-react'
 import { useState } from 'react'
 import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { api } from '../api/client.ts'
-import type { Findings } from '../api/types.ts'
+import type { Findings, Hypothesis } from '../api/types.ts'
 import { causeLabel, dateLabel, daysText, fullWeeks, longDate, money, pct, thousands } from '../format.ts'
 import type { useNames } from '../names.ts'
 import { ChartTooltip, Legend, paddedDomain } from './charts.tsx'
@@ -15,6 +15,28 @@ import { detectedDate } from './Verdict.tsx'
 type TruthEvent = { event_id?: string; type?: string; role?: string; start_date?: string; entity?: string | null; params?: Record<string, unknown> }
 
 const entityOf = (event: TruthEvent) => String(event.entity ?? event.params?.supplier_id ?? event.params?.region_id ?? '')
+
+const sameCause = (event: TruthEvent, h: Hypothesis) => event.type === h.cause && (!entityOf(event) || entityOf(event) === h.entity)
+
+/**
+ * Páruje nálezy analýzy s událostmi 1:1. Jeden nález (např. jedna cenová válka v regionu) pokryje
+ * jen jednu událost, a to tu se začátkem nejblíž nalezené stopě; druhá událost stejného druhu
+ * zůstane „Nenalezeno“. Páry se berou od nejbližších, takže výsledek nezávisí na pořadí.
+ */
+function matchFindings(causes: TruthEvent[], found: Hypothesis[], dateOf: (h: Hypothesis) => string | undefined) {
+  const gap = (event: TruthEvent, h: Hypothesis) => {
+    const a = Date.parse(String(event.start_date)), b = Date.parse(String(dateOf(h)))
+    return Number.isFinite(a) && Number.isFinite(b) ? Math.abs(a - b) : Number.MAX_SAFE_INTEGER
+  }
+  const pairs = causes.flatMap((event, e) => found.map((h, i) => ({ e, i, d: gap(event, h) })).filter(({ i }) => sameCause(event, found[i])))
+  pairs.sort((x, y) => x.d - y.d)
+  const byEvent = new Map<number, Hypothesis>(), used = new Set<number>()
+  for (const { e, i } of pairs) {
+    if (byEvent.has(e) || used.has(i)) continue
+    byEvent.set(e, found[i]); used.add(i)
+  }
+  return { byEvent, extra: found.filter((_, i) => !used.has(i)) }
+}
 
 function timing(truth?: string, found?: string) {
   if (!truth || !found) return 'nelze určit'
@@ -29,8 +51,9 @@ export default function Truth({ runId, finding, names }: { runId: string; findin
 
   if (!revealed) {
     return (
-      <Panel icon={Eye} title="Měla analýza pravdu?" subtitle="Data jsme vytvořili simulací, takže skutečnou příčinu známe. Odhalte ji, až si projdete důkazy.">
-        <div><Button leftSection={<Eye size={15} />} onClick={() => setRevealed(true)}>Odhalit pravdu</Button></div>
+      <Panel icon={ClipboardCheck} title="Měla analýza pravdu?"
+        subtitle="Data jsme vytvořili podle scénáře, takže víme, co se opravdu stalo. Vyhodnocení porovná závěr analýzy se scénářem a spočítá, kolik tržeb události stály.">
+        <div><Button leftSection={<ClipboardCheck size={15} />} onClick={() => setRevealed(true)}>Vyhodnotit analýzu</Button></div>
       </Panel>
     )
   }
@@ -38,12 +61,13 @@ export default function Truth({ runId, finding, names }: { runId: string; findin
     return <ErrorNote title="Pravdu se nepodařilo načíst" error={truth.error ?? counterfactual.error}
       onRetry={() => { void truth.refetch(); void counterfactual.refetch() }} />
   }
-  if (!truth.data || !counterfactual.data) return <Loading title="Odkrývám pravdu" />
+  if (!truth.data || !counterfactual.data) return <Loading title="Vyhodnocuji analýzu" />
 
   const events = truth.data.events as TruthEvent[]
   const causes = events.filter((event) => event.role === 'cause')
   const decoys = events.filter((event) => event.role === 'decoy')
   const confident = finding.hypotheses.filter((h, i) => h.cause !== 'none' && (i === 0 || h.score >= 0.8))
+  const { byEvent, extra } = matchFindings(causes, confident, (h) => detectedDate(finding, h))
   const weeks = fullWeeks(counterfactual.data).map((row) => ({
     ...row, band: [Math.min(row.revenue_actual, row.revenue_cf), Math.max(row.revenue_actual, row.revenue_cf)],
   }))
@@ -53,14 +77,15 @@ export default function Truth({ runId, finding, names }: { runId: string; findin
   const impact = without > 0 ? ((without - actual) / without) * 100 : 0
 
   return (
-    <Panel icon={Scale} title="Detekce proti pravdě">
+    <Panel icon={Scale} title="Vyhodnocení analýzy"
+      subtitle="Tabulka: pro každou skutečnou příčinu ze scénáře, jestli ji analýza našla a jak přesně trefila začátek. Graf: skutečné tržby proti stejnému světu, ve kterém se příčiny nestaly.">
       <Table.ScrollContainer minWidth={560}>
         <Table className="data-table" verticalSpacing="xs">
           <Table.Thead><Table.Tr><Table.Th>Skutečná příčina</Table.Th><Table.Th>Začátek</Table.Th><Table.Th>Co našla analýza</Table.Th><Table.Th>Výsledek</Table.Th></Table.Tr></Table.Thead>
           <Table.Tbody>
-            {causes.map((event) => {
+            {causes.map((event, e) => {
               const entity = entityOf(event)
-              const match = confident.find((h) => h.cause === event.type && (!entity || h.entity === entity))
+              const match = byEvent.get(e)
               return (
                 <Table.Tr key={String(event.event_id)}>
                   <Table.Td>{causeLabel(String(event.type))}{entity ? `: ${names.name(entity)}` : ''}</Table.Td>
@@ -77,7 +102,8 @@ export default function Truth({ runId, finding, names }: { runId: string; findin
                 <Table.Td><Tag tone={confident.length ? 'amber' : 'green'}>{confident.length ? 'Falešný poplach' : 'Správně'}</Tag></Table.Td>
               </Table.Tr>
             )}
-            {confident.filter((h) => causes.length > 0 && !causes.some((event) => event.type === h.cause && (!entityOf(event) || entityOf(event) === h.entity))).map((h) => (
+            {/* nález bez vlastní události: jiná příčina, nebo další nález téže příčiny, na který už událost nezbyla */}
+            {causes.length > 0 && extra.map((h) => (
               <Table.Tr key={`${h.cause}-${h.entity}`}>
                 <Table.Td>—</Table.Td><Table.Td>—</Table.Td>
                 <Table.Td>navíc označila: {causeLabel(h.cause)}{h.entity ? `, ${names.name(h.entity)}` : ''}</Table.Td>

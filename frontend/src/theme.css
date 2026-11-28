@@ -736,6 +736,14 @@ body {
 }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 
+/* časová osa událostí pod grafem tržeb: řádek na událost, zarovnaný s osou X */
+.event-timeline { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 8px; }
+.event-lane { position: relative; height: 22px; transition: opacity 0.15s ease; cursor: default; }
+.event-lane[data-dim='true'] { opacity: 0.3; }
+.event-bar { position: absolute; top: 2px; bottom: 2px; border-radius: var(--radius-xs); display: flex; align-items: center; padding-left: 6px; }
+.event-bar b { color: var(--bg-card); font-size: 0.75rem; }
+.event-label { position: absolute; top: 50%; transform: translateY(-50%); white-space: nowrap; font-size: 0.8125rem; pointer-events: none; }
+
 /* ---------- sjednocení prvků Mantine s design.md ---------- */
 .mantine-Button-root { font-weight: 600; transition: background-color 0.15s ease, transform 0.1s ease; }
 .mantine-Button-root:active { transform: scale(0.98); }

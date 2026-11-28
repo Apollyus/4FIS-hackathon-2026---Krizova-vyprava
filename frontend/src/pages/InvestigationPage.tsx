@@ -5,7 +5,8 @@ import { ChartLine, Footprints, Search, Split } from 'lucide-react'
 import { useState } from 'react'
 import { CartesianGrid, Line, LineChart, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { api } from '../api/client.ts'
-import { campaignAreas } from '../components/campaigns.ts'
+import { eventAreas, type TruthEvent } from '../components/eventAreas.ts'
+import EventTimeline from '../components/EventTimeline.tsx'
 import { ChartTooltip, paddedDomain } from '../components/charts.tsx'
 import CustomCharts from '../components/CustomCharts.tsx'
 import Decomposition from '../components/Decomposition.tsx'
@@ -22,18 +23,21 @@ let lastView = 'verdict'
 export default function InvestigationPage() {
   const { runId } = useRunState()
   const [view, setView] = useState(() => lastView)
+  const [activeEvent, setActiveEvent] = useState<string | null>(null)
   const changeView = (next: string) => { lastView = next; setView(next) }
   const names = useNames(runId)
   const investigation = useQuery({ queryKey: ['investigate', runId], queryFn: () => api.investigate(runId), enabled: !!runId })
   const total = useQuery({ queryKey: ['decompose', runId, 'total'], queryFn: () => api.decompose(runId, 'total'), enabled: !!runId })
   // kampaně z dat (tabulka marketing_campaigns) – pozorovatelný údaj, ne skrytá pravda
   const campaigns = useQuery({ queryKey: ['tableRows', runId, 'marketing_campaigns'], queryFn: () => api.tableRows(runId, 'marketing_campaigns', 50, 0), enabled: !!runId })
+  // všechny události ze scénáře (skrytá pravda) – v grafu tržeb jsou vidět hned, aby šlo porovnat příběh s daty
+  const truth = useQuery({ queryKey: ['truth', runId], queryFn: () => api.truth(runId), enabled: !!runId })
   if (!runId) return <Empty icon={Search} title="Není vybraný žádný běh">Vyberte dataset v horní liště.</Empty>
 
   const finding = investigation.data
   const revenue = (total.data ?? []).map((row) => ({ period: row.period, revenue: row.revenue }))
   const periods = revenue.map((row) => row.period)
-  const areas = campaignAreas(campaigns.data ?? [], periods)
+  const areas = eventAreas((truth.data?.events ?? []) as TruthEvent[], periods)
   const symptom = finding?.symptom
   // zlom přijde jako den; na týdenní ose ho přiřadíme k týdnu, do kterého spadá
   const symptomWeek = symptom ? [...periods].reverse().find((period) => period <= symptom.date) : undefined
@@ -52,7 +56,7 @@ export default function InvestigationPage() {
 
       <Panel icon={ChartLine} title="Týdenní tržby"
         subtitle={[symptom ? `Svislá čára je zlom, který našla detekce (${longDate(symptom.date)}, ${signedPct(symptom.magnitude_pct)}).` : finding ? 'Detekce v celkových tržbách žádný trvalý zlom nenašla.' : '',
-          areas.length ? 'Šedý pruh je naše reklamní kampaň.' : ''].join(' ')}>
+          areas.length ? 'Pod grafem jsou události ze scénáře (falešné stopy a kulisy jsou označené). Najeďte na událost myší: zvýrazní se v grafu a ukáže se, kdy trvala.' : ''].join(' ')}>
         {total.isError ? <ErrorNote title="Tržby se nepodařilo načíst" error={total.error} onRetry={() => void total.refetch()} />
           : !total.data ? <Loading title="Načítám tržby" />
           : <>
@@ -62,12 +66,16 @@ export default function InvestigationPage() {
                 <XAxis dataKey="period" tickFormatter={dateLabel} minTickGap={24} />
                 <YAxis width={72} tickFormatter={thousands} domain={paddedDomain(revenue.map((row) => row.revenue))} />
                 <Tooltip content={<ChartTooltip format={money} title={(period) => `týden od ${dateLabel(period)}`} />} />
-                {areas.map((area) => <ReferenceArea key={area.key} x1={area.x1} x2={area.x2} fill="var(--text-tertiary)" fillOpacity={0.12} />)}
+                {areas.filter((area) => area.key === activeEvent && area.x2 > area.x1).map((area) =>
+                  <ReferenceArea key={area.key} x1={area.x1} x2={area.x2} fill={area.color} fillOpacity={0.15} />)}
+                {areas.map((area) => <ReferenceLine key={`${area.key}-start`} x={area.x1} stroke={area.color}
+                  strokeOpacity={activeEvent === null || activeEvent === area.key ? 0.7 : 0.15} />)}
                 <Line dataKey="revenue" name="Tržby" stroke="var(--text-secondary)" strokeWidth={2} dot={false} isAnimationActive={false} />
                 {symptomWeek && <ReferenceLine x={symptomWeek} stroke="var(--accent-ink)" strokeWidth={2} strokeDasharray="5 4"
                   label={{ value: `zlom ${dateLabel(symptom!.date)}`, position: 'top', fill: 'var(--accent-ink)', fontSize: 11 }} />}
               </LineChart>
             </ResponsiveContainer>
+            <EventTimeline areas={areas} weeks={periods} names={names} active={activeEvent} onActive={setActiveEvent} plotLeft={72} plotRight={12} />
             <span className="hint">Osa nezačíná od nuly, aby byla změna vidět.</span>
           </>}
       </Panel>

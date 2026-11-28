@@ -21,6 +21,22 @@ const METRICS = [
   { key: 'avg_basket', title: 'Průměrný košík', explain: 'kolik utratili za nákup', axis: compact, value: money },
 ] as const
 
+/**
+ * Výchozí úroveň skupiny = hodnota, které v grafu odpovídá index 100.
+ * values jsou týdenní hodnoty jedné skupiny v časovém pořadí (null = chybí).
+ */
+export function indexBase(values: (number | null)[]): number {
+  // medián týdnů 2 až 9: první týden bývá neúplný, medián nepohne jeden extrémní týden
+  // a osm týdnů obvykle skončí dřív, než začne první událost
+  const known = values.slice(1, 9).filter((v): v is number => v != null && Number.isFinite(v)).sort((x, y) => x - y)
+  if (!known.length) return 0
+  const mid = Math.floor(known.length / 2)
+  return known.length % 2 ? known[mid] : (known[mid - 1] + known[mid]) / 2
+}
+
+const indexAxis = (v: number) => String(Math.round(v))
+const indexValue = (v: number) => `${Math.round(v)} (100 = výchozí úroveň)`
+
 export default function Decomposition({ runId, affected, names }: { runId: string; affected: Set<string>; names: ReturnType<typeof useNames> }) {
   const [by, setBy] = useState<GroupBy>('region')
   const [focus, setFocus] = useState('')
@@ -42,10 +58,14 @@ export default function Decomposition({ runId, affected, names }: { runId: strin
   const anyMuted = groups.some((group) => !groupColor.has(group))
   // zvýrazněné čáry se kreslí poslední, aby ležely nahoře
   const drawOrder = [...groups].sort((a, b) => Number(highlighted(a)) - Number(highlighted(b)))
+  // skupiny mají různé úrovně (alkohol 250 Kč, snacky 60 Kč), proto je porovnáváme indexem: 100 = výchozí úroveň skupiny
+  const asIndex = by !== 'total'
+  // u kategorií je návštěvnost za celou prodejnu, tedy pro všechny stejná – graf by nic neodlišil
+  const metrics = by === 'category' ? METRICS.filter((metric) => metric.key !== 'visitors') : METRICS
 
   return (
     <Panel icon={Split} title="Z čeho se tržby skládají"
-      subtitle="Tržby = návštěvnost × konverze × průměrný košík. Podle toho, který z nich se zlomil, poznáte druh problému."
+      subtitle={`Tržby = návštěvnost × konverze × průměrný košík. Podle toho, který z nich se zlomil, poznáte druh problému.${asIndex ? ' Každá skupina je přepočtená na index: 100 je její výchozí úroveň, 50 znamená pokles na polovinu.' : ''}`}
       actions={<SegmentedControl size="xs" value={by} onChange={(value) => { setBy(value as GroupBy); setFocus('') }} data={VIEWS} />}>
       {query.isError ? <ErrorNote title="Rozklad se nepodařilo načíst" error={query.error} onRetry={() => void query.refetch()} />
         : !query.data ? <Loading title="Počítám rozklad tržeb" text="U kategorií to trvá několik sekund." />
@@ -62,13 +82,20 @@ export default function Decomposition({ runId, affected, names }: { runId: strin
               ))}
             </div>
           )}
-          {by === 'category' && <Note tone="neutral">Návštěvnost se měří za celou prodejnu, takže se mezi kategoriemi neliší. Sledujte konverzi.</Note>}
-          {METRICS.map((metric) => {
+          {by === 'category' && <Note tone="neutral">Návštěvnost se měří za celou prodejnu, takže je pro všechny kategorie stejná a graf ji tu nezobrazuje. Sledujte konverzi: kolik návštěvníků koupilo něco z dané kategorie.</Note>}
+          {metrics.map((metric) => {
+            const raw = (group: string) => periods.map((period) => byKey.get(`${period}~${group}`)?.[metric.key] ?? null)
+            const base = new Map(groups.map((group) => [group, asIndex ? indexBase(raw(group)) : 1]))
             const data = periods.map((period) => {
               const item: Record<string, string | number | null> = { period }
-              for (const group of groups) item[group] = byKey.get(`${period}~${group}`)?.[metric.key] ?? null
+              for (const group of groups) {
+                const value = byKey.get(`${period}~${group}`)?.[metric.key] ?? null
+                const b = base.get(group) ?? 0
+                item[group] = value == null ? null : asIndex ? (b > 0 ? (value / b) * 100 : null) : value
+              }
               return item
             })
+            const values = data.flatMap((item) => groups.map((group) => item[group])).filter((v): v is number => typeof v === 'number')
             return (
               <div className="stack tight" key={metric.key}>
                 <div className="body-text"><b>{metric.title}</b> <span className="hint">{metric.explain}</span></div>
@@ -76,8 +103,8 @@ export default function Decomposition({ runId, affected, names }: { runId: strin
                   <LineChart data={data} margin={{ top: 6, right: 12, left: 0, bottom: 0 }}>
                     <CartesianGrid vertical={false} />
                     <XAxis dataKey="period" tickFormatter={dateLabel} minTickGap={24} />
-                    <YAxis width={64} tickFormatter={metric.axis} domain={paddedDomain(rows.map((row) => row[metric.key]))} />
-                    <Tooltip content={<ChartTooltip format={metric.value} title={(period) => `týden od ${dateLabel(period)}`} />} />
+                    <YAxis width={64} tickFormatter={asIndex ? indexAxis : metric.axis} domain={paddedDomain(values)} />
+                    <Tooltip content={<ChartTooltip format={asIndex ? indexValue : metric.value} title={(period) => `týden od ${dateLabel(period)}`} />} />
                     {drawOrder.map((group) => (
                       <Line key={group} dataKey={group} name={names.name(group)} stroke={color(group)}
                         strokeWidth={by === 'total' || highlighted(group) ? 2.25 : 1.25}
