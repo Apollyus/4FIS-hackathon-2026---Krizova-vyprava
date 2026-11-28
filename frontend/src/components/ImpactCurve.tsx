@@ -120,7 +120,7 @@ function CurveResult({ result, xLabel, lever }: { result: SweepResult; xLabel: (
     { label: 'Stížnosti', get: (p) => integer(p.metrics.complaints) },
   ]
   return (
-    <Panel title="Jak dopad roste s pákou" subtitle={`Změna tržeb proti stejnému světu bez této jedné události (ostatní události zůstávají, proto se to nemusí rovnat dopadu v „Odhalit pravdu“). ${withBand ? 'Pásmo = 80 % výsledků při jiné náhodě.' : ''}`}>
+    <Panel title="Jak dopad roste s pákou" subtitle={`Změna tržeb proti stejnému světu bez této jedné události (ostatní události zůstávají, proto se to nemusí rovnat dopadu ve „Vyhodnotit analýzu“). ${withBand ? 'Pásmo = 80 % výsledků při jiné náhodě.' : ''}`}>
       <Note tone="blue">
         {xLabel(first.value)} → {signedPct(first.impact_pct.p50)}, {xLabel(last.value)} → {signedPct(last.impact_pct.p50)}.{' '}
         Nejcitlivější je úsek <b>{xLabel(steepest.from.value)} až {xLabel(steepest.to.value)}</b>: dopad se tam změní o {decimal(Math.abs(steepest.delta), 1)} procentního bodu.
