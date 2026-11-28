@@ -1,5 +1,6 @@
 // Sdílené formátování a pomocné výpočty pro grafy (česká čísla, týdenní agregace, popisky příčin).
 import type { CounterfactualRow } from './api/types.ts'
+import { EVENT_LABEL } from './labels.ts'
 
 export const money = (v: number) =>
   new Intl.NumberFormat('cs-CZ', { style: 'currency', currency: 'CZK', maximumFractionDigits: 0 }).format(v)
@@ -8,10 +9,7 @@ export const thousands = (v: number) => `${Math.round(v / 1000).toLocaleString('
 export const dateLabel = (value: string) =>
   new Date(`${value}T00:00:00`).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric' })
 
-export const CAUSE_LABEL: Record<string, string> = {
-  supplier_delay: 'Zpoždění dodavatele', competitor_price_war: 'Cenová válka konkurence',
-  marketing_campaign: 'Marketingová kampaň', none: 'Nic mimořádného', other: 'Jiná příčina',
-}
+export const CAUSE_LABEL = EVENT_LABEL   // jeden zdroj: labels.ts
 export const causeLabel = (c: string) => CAUSE_LABEL[c] ?? c
 
 /** Denní řady kontrafaktuálu -> týdny (od pondělí), ať víkendové špičky nepřehluší rozdíl. */

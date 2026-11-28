@@ -9,7 +9,7 @@ import AgentRunner from '../components/AgentRunner.tsx'
 import { NoCaseYet, useDemo } from '../components/Demo.tsx'
 import { Empty, ErrorNote, Loading, Note, PageHeader, Panel, Tag } from '../components/ui.tsx'
 import { causeLabel, longDate, pct } from '../format.ts'
-import { runTime, scenarioLabel } from '../names.ts'
+import { runLabel, useNames } from '../names.ts'
 import { useRunState } from '../RunState.tsx'
 
 const SCORE_PART: Record<string, { label: string; max: number }> = {
@@ -29,13 +29,20 @@ type Answer = {
 
 const COMMAND = 'python scripts/make_blind_set.py'
 
-function AgentAnswer({ answer }: { answer: Answer }) {
+/** Agent má kladné číslo jako pokles tržeb (viz prompt v story2data/agent.py); ukážeme to slovy. */
+const impactText = (pctDrop: number) => (pctDrop >= 0 ? `pokles o ${pct(pctDrop)} %` : `nárůst o ${pct(-pctDrop)} %`)
+
+/** „Drogerie a nápoje Vltava (SUP01)“ – název z dat běhu, ID v závorce (agent pracuje s ID). */
+const withName = (name: (id: string) => string) => (id: string) => (name(id) === id ? id : `${name(id)} (${id})`)
+
+function AgentAnswer({ answer, name }: { answer: Answer; name: (id: string) => string }) {
+  const label = withName(name)
   const affected = Object.values(answer.affected ?? {}).flatMap((list) => list ?? [])
   const facts = [
-    ['Příčina', `${causeLabel(answer.primary_cause?.type ?? 'none')}${answer.primary_cause?.entity ? ` (${answer.primary_cause.entity})` : ''}`],
+    ['Příčina', `${causeLabel(answer.primary_cause?.type ?? 'none')}${answer.primary_cause?.entity ? `: ${label(answer.primary_cause.entity)}` : ''}`],
     ['Začátek', answer.start_date ? longDate(answer.start_date) : 'neuveden'],
-    ['Zasaženo', affected.length ? affected.join(', ') : 'neuvedeno'],
-    ['Odhad dopadu', answer.impact_estimate_pct != null ? `${pct(answer.impact_estimate_pct)} %` : 'neuveden'],
+    ['Zasaženo', affected.length ? affected.map(label).join(', ') : 'neuvedeno'],
+    ['Odhad dopadu', answer.impact_estimate_pct != null ? impactText(answer.impact_estimate_pct) : 'neuveden'],
     ['Jistota agenta', answer.confidence != null ? `${pct(answer.confidence * 100)} %` : 'neuvedena'],
   ]
   return (
@@ -53,6 +60,7 @@ function AgentAnswer({ answer }: { answer: Answer }) {
 
 function Detail({ runId }: { runId: string }) {
   const [revealed, setRevealed] = useState(false)
+  const names = useNames(runId)
   const queryClient = useQueryClient()
   const agent = useQuery({
     queryKey: ['agent', runId], queryFn: () => api.agent(runId),
@@ -65,7 +73,7 @@ function Detail({ runId }: { runId: string }) {
     if (previous.current === 'running' && state !== 'running') void queryClient.invalidateQueries({ queryKey: ['blind'] })
     previous.current = state
   }, [state, queryClient])
-  const truth = useQuery({ queryKey: ['agentTruth', runId], queryFn: () => api.truth(runId), enabled: revealed })
+  const truth = useQuery({ queryKey: ['truth', runId], queryFn: () => api.truth(runId), enabled: revealed })   // stejný klíč jako Odhalit pravdu
   if (agent.isError) return <ErrorNote title="Výsledek agenta není dostupný" error={agent.error} onRetry={() => void agent.refetch()} />
   if (!agent.data) return <Loading title="Načítám výsledek agenta" />
   const { answer, score, log, status } = agent.data
@@ -74,7 +82,7 @@ function Detail({ runId }: { runId: string }) {
   return (
     <>
       <AgentRunner runId={runId} status={status} log={log} hasAnswer={!!answer} />
-      {answer ? <Panel icon={FileSearch} title="Závěr agenta"><AgentAnswer answer={answer as Answer} /></Panel>
+      {answer ? <Panel icon={FileSearch} title="Závěr agenta"><AgentAnswer answer={answer as Answer} name={names.name} /></Panel>
         : !running && <Empty icon={FileSearch} title="Agent tenhle případ ještě neřešil">Spusťte ho tlačítkem výše. Stejné nástroje nabízí i MCP server, takže jde připojit i vlastního agenta.</Empty>}
       {score && (
         <Panel icon={Gauge} title={`Skóre ${score.total} ze 100`} subtitle="Hodnocení proti skryté pravdě.">
@@ -110,7 +118,7 @@ function Detail({ runId }: { runId: string }) {
             {causes.map((event) => {
               const params = (event.params ?? {}) as Record<string, unknown>
               const entity = String(event.entity ?? params.supplier_id ?? params.region_id ?? '')
-              return <div key={String(event.event_id)}>{causeLabel(String(event.type))}{entity ? ` (${entity})` : ''}, od {event.start_date ? longDate(String(event.start_date)) : 'neuvedeno'}</div>
+              return <div key={String(event.event_id)}>{causeLabel(String(event.type))}{entity ? `: ${withName(names.name)(entity)}` : ''}, od {event.start_date ? longDate(String(event.start_date)) : 'neuvedeno'}</div>
             })}
           </Note>
         )}
@@ -126,7 +134,7 @@ function CaseStory({ runId }: { runId: string }) {
   if (run.isError) return <ErrorNote title="Případ se nepodařilo načíst" error={run.error} onRetry={() => void run.refetch()} />
   if (!run.data) return <Loading title="Načítám případ" />
   const meta = runs.data?.find((item) => item.run_id === runId) ?? run.data.meta
-  const name = demo.data?.run_id === runId ? `Ukázka: ${scenarioLabel(meta.scenario_id)}` : `${scenarioLabel(meta.scenario_id)}, ${runTime(meta)}`
+  const name = runLabel(meta, { demoRunId: demo.data?.run_id })
   const story = run.data.scenario.interpretation.source_text.trim()
   return (
     <Panel icon={MessageSquareText} title={name} subtitle="Tenhle příběh vidíte jen vy. Agent dostane pouze data, která z něj vznikla, a musí ho v nich sám najít.">

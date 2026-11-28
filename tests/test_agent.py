@@ -112,6 +112,13 @@ def test_perfect_answer_scores_100(run_dir):
     assert r["total"] == 100 and r["breakdown"] == {"cause_type": 30, "entity": 20, "timing": 15, "scope": 20, "evidence": 15}
 
 
+def test_impact_note_speaks_one_language(run_dir):
+    """Agent: kladné = pokles; pravda: záporné = pokles. Poznámka obojí řekne slovy, ne „9 % vs. -10 %“."""
+    notes = score(_answer(), run_dir)["notes"]          # agent 9 (pokles), pravda gap_pct -10 (pokles)
+    note = next(n for n in notes if "neboduje" in n)
+    assert "agenta: pokles o 9.0 %" in note and "bez příčin: pokles o 10.0 %" in note
+
+
 def test_partial_credit(run_dir):
     r = score(_answer(start_date="2026-03-01",                                   # 14 dní vedle → půl
                       affected={"categories": ["CAT03"], "regions": []},          # Jaccard 1/2

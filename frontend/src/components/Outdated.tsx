@@ -35,6 +35,3 @@ export function OutdatedBanner({ runId }: { runId: string }) {
   )
 }
 
-/** Přípona k názvu běhu v seznamech. */
-export const outdatedSuffix = (meta?: { outdated?: boolean; data_version?: number }) =>
-  meta?.outdated ? ` · zastaralý (v${meta.data_version})` : ''

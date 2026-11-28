@@ -27,7 +27,7 @@ const GLOSSARY: [string, string][] = [
   ['Případ', 'Jeden vygenerovaný svět: firma, příběh a všechna data. Vybíráte ho vpravo nahoře.'],
   ['Skrytá pravda', 'Co se ve světě doopravdy stalo. Analýza ji nevidí, ukáže se až tlačítkem „Odhalit pravdu“.'],
   ['Falešná stopa', 'Událost, která běží ve stejné době (třeba reklamní kampaň), ale propad nevysvětluje. Ověřuje, že se analýza nenechá zmást.'],
-  ['Svět bez události', 'Stejná firma se stejnou náhodou, jen bez příčiny. Z rozdílu je vidět, kolik příčina stála.'],
+  ['Svět bez příčin', 'Stejná firma se stejnou náhodou, jen bez skutečných příčin (falešná stopa v něm zůstává). Z rozdílu je vidět, kolik příčiny stály. Křivka dopadu v Labu naproti tomu odebírá jen jednu vybranou událost.'],
 ]
 
 export default function HomePage() {
