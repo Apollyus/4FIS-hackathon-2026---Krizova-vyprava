@@ -92,9 +92,13 @@ def expand_transactions(scenario: Scenario, baseline: Baseline, sim: SimResult) 
     S, P = len(baseline.stores), len(baseline.products)
     store_ids = baseline.stores["store_id"].to_numpy(dtype=object)
     product_ids = baseline.products["product_id"].to_numpy(dtype=object)
-    price = baseline.products["unit_price"].to_numpy(dtype=float)
-
     spd = sim.store_product_daily
+    # skutečná prodejní cena po dnech (ceník × naše slevy/zdražení z enginu)
+    price = np.empty((n_days, S, P))
+    price[spd["day"].to_numpy(dtype=np.int64),
+          _index(baseline.stores["store_id"], spd["store_id"].to_numpy()),
+          _index(baseline.products["product_id"], spd["product_id"].to_numpy())] = spd["unit_price"].to_numpy(dtype=float)
+
     sold = spd["sold"].to_numpy(dtype=np.int64)
     nz = sold > 0
     day = spd["day"].to_numpy(dtype=np.int64)[nz]
@@ -137,7 +141,8 @@ def expand_transactions(scenario: Scenario, baseline: Baseline, sim: SimResult) 
     n_tx = int(R.sum())
     first = np.searchsorted(item_rid, np.arange(n_tx))
     line_no = np.arange(len(key)) - first[item_rid] + 1
-    unit_price = price[item_p]
+    item_g = np.repeat(np.arange(n_days * S), R)[item_rid]       # (den × prodejna) účtenky
+    unit_price = price[item_g // S, item_g % S, item_p]
     line_amount = np.round(qty * unit_price, 2)
 
     tx_g = np.repeat(np.arange(n_days * S), R)

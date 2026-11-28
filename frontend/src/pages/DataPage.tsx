@@ -25,7 +25,7 @@ const TABLE_NAME: Record<string, string> = {
   regions: 'Regiony', categories: 'Kategorie', stores: 'Prodejny', suppliers: 'Dodavatelé', products: 'Produkty', customers: 'Zákazníci',
   store_visits_daily: 'Návštěvnost po dnech', inventory_daily: 'Zásoby po dnech', purchase_orders: 'Objednávky', deliveries: 'Dodávky',
   transactions: 'Účtenky', transaction_items: 'Položky účtenek', complaints: 'Stížnosti', competitor_price_checks: 'Ceny konkurence',
-  marketing_campaigns: 'Reklamní kampaně', supplier_invoices: 'Faktury dodavatelů', nps_surveys: 'Průzkumy spokojenosti',
+  marketing_campaigns: 'Reklamní kampaně', price_changes: 'Naše slevy a zdražení', supplier_invoices: 'Faktury dodavatelů', nps_surveys: 'Průzkumy spokojenosti',
 }
 const tableName = (id: string) => TABLE_NAME[id] ?? id
 

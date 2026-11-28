@@ -45,7 +45,8 @@ zasáhlo.
 
 Pracuješ jen s daty přes nástroje (read-only SQLite). Nejdřív se zorientuj (dataset_info, list_tables), pak
 postupuj od celku k detailu. Některé tabulky mají miliony řádků a jeden dotaz smí běžet nejvýš 5 sekund, proto
-agreguj; tržby rychle spočítáš z inventory_daily (sold) a products (unit_price). Dotaz vrací nejvýš 200 řádků.
+agreguj; tržby rychle spočítáš z inventory_daily (sold) a products (unit_price) – pozor, naše slevy a zdražení
+z tabulky price_changes mění skutečnou cenu na účtenkách. Dotaz vrací nejvýš 200 řádků.
 
 Časová shoda sama nic nedokazuje: u každé hypotézy ověř mechanismus v datech a zvaž jiná vysvětlení. Příčina může
 být jedna, může jich být víc, nebo se nic mimořádného nestalo – i to je správná odpověď a je lepší ji říct, než
@@ -53,8 +54,10 @@ si příčinu vymyslet. Běžné kolísání mezi týdny není událost.
 
 Až budeš mít závěr, zavolej submit_answer právě jednou. Pravidla odpovědi:
 - primary_cause.type: supplier_delay (dodavatel dodává pozdě), competitor_price_war (konkurence zlevnila),
-  none (nic mimořádného) nebo other.
-- primary_cause.entity: u supplier_delay ID dodavatele (SUPxx), u competitor_price_war ID regionu (REGx), jinak null.
+  demand_shift (poptávka se sama posunula – sezóna, svátek, počasí, módní vlna), price_change (změnili jsme
+  vlastní ceny), none (nic mimořádného) nebo other.
+- primary_cause.entity: u supplier_delay ID dodavatele (SUPxx), u competitor_price_war ID regionu (REGx),
+  u demand_shift a price_change ID kategorie (CATxx), jinak ID regionu, při celé síti null.
 - start_date: den (RRRR-MM-DD), od kdy je příčina v datech vidět.
 - affected: ID zasažených kategorií, regionů a prodejen.
 - impact_estimate_pct: o kolik procent jsou kvůli příčině nižší CELKOVÉ tržby celé firmy za celé období datasetu
@@ -78,7 +81,7 @@ def _object(properties: dict) -> dict:
 
 
 ANSWER_SCHEMA = _object({
-    "primary_cause": _object({"type": {"type": "string", "enum": ["supplier_delay", "competitor_price_war", "none", "other"]},
+    "primary_cause": _object({"type": {"type": "string", "enum": ["supplier_delay", "competitor_price_war", "demand_shift", "price_change", "none", "other"]},
                               "entity": _nullable("string")}),
     "start_date": _nullable("string"),
     "affected": _object({"categories": _STRINGS, "regions": _STRINGS, "stores": _STRINGS}),

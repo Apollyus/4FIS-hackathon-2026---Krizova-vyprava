@@ -22,7 +22,7 @@ from datetime import timedelta
 from story2data.config import EXAMPLES_DIR
 from story2data.data.baseline import summary_for_llm
 from story2data.llm.client import LLMUnavailable, complete_json
-from story2data.scenario import EVENT_PARAMS, SUPPORTED_EVENT_TYPES, Scenario
+from story2data.scenario import EVENT_BOUNDS, EVENT_OPTIONAL_PARAMS, EVENT_PARAMS, SUPPORTED_EVENT_TYPES, Scenario
 from story2data.types import Baseline
 
 
@@ -40,7 +40,7 @@ _OUTPUT_SCHEMA = {
             "type": "object",
             "properties": {
                 "type": {"type": "string", "enum": list(SUPPORTED_EVENT_TYPES)},
-                "role": {"type": "string", "enum": ["cause", "decoy"]},
+                "role": {"type": "string", "enum": ["cause", "decoy", "background"]},
                 "start_day": {"type": "integer"},
                 "ramp_days": {"type": "integer"},
                 "duration_days": {"type": ["integer", "null"]},
@@ -48,9 +48,10 @@ _OUTPUT_SCHEMA = {
                     "type": "object",
                     "properties": {"supplier_id": _STR_OR_NULL, "max_delay_days": _NUM_OR_NULL,
                                    "region_id": _STR_OR_NULL, "price_cut_pct": _NUM_OR_NULL,
-                                   "traffic_uplift_pct": _NUM_OR_NULL},
+                                   "traffic_uplift_pct": _NUM_OR_NULL, "change_pct": _NUM_OR_NULL,
+                                   "category_id": _STR_OR_NULL},
                     "required": ["supplier_id", "max_delay_days", "region_id", "price_cut_pct",
-                                 "traffic_uplift_pct"],
+                                 "traffic_uplift_pct", "change_pct", "category_id"],
                     "additionalProperties": False,
                 },
             },
@@ -71,25 +72,46 @@ _CATALOG = """\
 - competitor_price_war: konkurence v jednom regionu zlevní. params: region_id (REGx), price_cut_pct (3 až 30).
   Zasáhne hlavně cenově citlivé kategorie.
 - marketing_campaign: naše marketingová kampaň krátkodobě zvedne návštěvnost.
-  params: traffic_uplift_pct (2 až 25), region_id (REGx, nebo null = celá síť). Typicky role "decoy"."""
+  params: traffic_uplift_pct (2 až 25), region_id (REGx, nebo null = celá síť). Typicky role "decoy".
+- demand_shift: OBECNÝ posun poptávky o change_pct % (−90 až +900) v časovém okně. Použij na sezónnost
+  („v létě o 25 % méně“ = −25 na červenec–srpen), svátky a akce („Black Friday 5× víc objednávek“ = +400
+  na ten den), počasí, módní vlnu, pandemii, otevření/zavření konkurence bez cen… params: change_pct,
+  region_id (REGx nebo null = celá síť), category_id (CATxx nebo null = všechny kategorie). Bez kategorie
+  mění návštěvnost, s kategorií jen nákupy té kategorie.
+- price_change: změna NAŠÍ prodejní ceny o change_pct % (−70 až +100; sleva záporně, zdražení kladně).
+  Výprodej, akční sleva, Black Friday sleva, zdražení kvůli inflaci. params: change_pct, region_id, category_id
+  (null = vše). Poptávka sama zareaguje podle cenové citlivosti kategorie – NEpřidávej k tomu demand_shift,
+  pokud text neříká, že poptávka vzrostla víc než jen kvůli ceně.
+
+Jedna věta může dát víc událostí („Black Friday: 5× víc objednávek, sleva 20 %“ = demand_shift +400 a
+price_change −20, oba se stejným dnem a duration_days 1)."""
 
 _RULES = """\
 Pravidla:
 1. Použij JEN typy událostí z katalogu a JEN ID, která existují ve firmě níže. Nevymýšlej ID.
    Když text popisuje dodavatele slovy („dodavatel mléka“), najdi SUP podle kategorie, kterou dodává;
    když tomu odpovídá víc dodavatelů, vyber prvního a napiš to do notes.
-2. Co do katalogu nepatří (krádeže, stávky, počasí, nemoc personálu, změna cen u nás…), NEPŘEKLÁDEJ na
-   podobnou mechaniku. Dej to do unsupported_parts jako krátkou citaci z textu.
+2. Jevy, které se projeví jen jako víc/méně poptávky (sezóna, počasí, svátek, akce), převeď na demand_shift.
+   Co ale potřebuje data, která simulace nemá (vratky zboží, předplatné, dopravci a doručení, rušení
+   objednávek, krádeže, stávky, nemoc personálu, platby), NEPŘEKLÁDEJ na podobnou mechaniku. Dej to do
+   unsupported_parts jako krátkou citaci z textu. Popis velikosti firmy, období a chyb v datech
+   (duplicity, chybějící hodnoty, překlepy) NENÍ nepodporovaný – zpracuje ho jiný krok, jen ho přeskoč.
    status: "supported" = vše pokryto; "partial" = část pokryta, část v unsupported_parts;
    "unsupported" = nic z příběhu nejde namapovat (events = []).
 3. Čas: start_day je počet dní od začátku období (den 0 = {start}). Období má {days} dní, start_day < {days}.
    Měsíce převeď na offset (např. „od března“ = první den března). „Postupně“, „čím dál víc“ = ramp_days 14 až 21,
    náhlá změna = ramp_days 0 až 3. duration_days = null, když událost trvá do konce období.
-4. role: "cause" = skutečná příčina příběhu; "decoy" = falešná stopa, která jen probíhá současně
-   („zároveň běží kampaň“, „mezitím“, „aby to nebylo jednoduché“).
+4. role: "cause" = skutečná příčina příběhu (mimořádná událost, kterou má analytik najít);
+   "decoy" = falešná stopa, která jen probíhá současně („zároveň běží kampaň“, „mezitím“);
+   "background" = běžný opakovaný vzorec, se kterým firma počítá (sezónnost, pravidelné svátky, víkendy).
+   Když text popisuje jen „jak firma funguje“ bez jedné mimořádné události, dej všem role "background"
+   kromě nejvýraznější jednorázové události (ta je "cause").
 5. Parametry, které daný typ nepoužívá, nastav na null. Chybí-li v textu velikost, zvol rozumnou
    střední hodnotu a napiš ji do notes.
-6. notes: krátké česky psané poznámky k rozhodnutím (např. „‚od jara‘ převedeno na 1. 3.“)."""
+6. notes: krátké česky psané poznámky k rozhodnutím (např. „‚od jara‘ převedeno na 1. 3.“). Čte je
+   uživatel: žádné technické názvy (demand_shift, category_id, role cause, den 330), ale „posun poptávky“,
+   „změna naší ceny“, „celá síť“, „všechny kategorie“, „příčina“, „kulisa“, „27. 11.“. Nepiš o velikosti
+   firmy, období ani chybách v datech a nepiš, co „zpracuje jiný krok“."""
 
 
 def _example_block() -> str:
@@ -105,7 +127,9 @@ def _example_block() -> str:
 def build_system_prompt(baseline: Baseline, base: Scenario) -> str:
     p = base.period
     return "\n\n".join([
-        "Převádíš český příběh o maloobchodní síti na parametry simulace. Odpovídáš JSONem podle schématu.",
+        "Převádíš český příběh o firmě na parametry simulace. Simulace je síť prodejen; e-shop ber jako "
+        "síť s jednou „prodejnou“ na region: objednávky = nákupy (účtenky), zákazníci = zákazníci. "
+        "Odpovídáš JSONem podle schématu.",
         f"Katalog podporovaných událostí (nic jiného neexistuje):\n{_CATALOG}",
         _RULES.format(start=p.start.isoformat(), days=p.days),
         f"Období: {p.start.isoformat()} až {(p.start + timedelta(days=p.days - 1)).isoformat()} ({p.days} dní).",
@@ -119,6 +143,7 @@ def _assemble(out: dict, text: str, baseline: Baseline, base: Scenario) -> Scena
     """Výstup LLM + base -> Scenario. Vyhodí ValueError s popisem, co je špatně (jde do retry)."""
     suppliers = set(baseline.suppliers["supplier_id"])
     regions = set(baseline.regions["region_id"])
+    categories = set(baseline.categories["category_id"])
     events, errors = [], []
     for i, ev in enumerate(out.get("events", [])):
         typ = ev.get("type")
@@ -126,15 +151,21 @@ def _assemble(out: dict, text: str, baseline: Baseline, base: Scenario) -> Scena
             errors.append(f"událost {i + 1}: neznámý typ {typ!r}")
             continue
         raw = ev.get("params") or {}
-        params = {k: raw.get(k) for k in EVENT_PARAMS[typ]}
-        if typ == "marketing_campaign":
-            params["region_id"] = raw.get("region_id")
+        optional = EVENT_OPTIONAL_PARAMS.get(typ, ())
+        params = {k: raw.get(k) for k in (*EVENT_PARAMS[typ], *optional)}
         for k, v in params.items():
-            if v is None and not (typ == "marketing_campaign" and k == "region_id"):
+            if v is None and k not in optional:
                 errors.append(f"událost {i + 1} ({typ}): chybí parametr {k}")
+        for k, v in params.items():               # síla do mezí katalogu (ořez, ne chyba)
+            lo_hi = EVENT_BOUNDS.get(f"{typ}.{k}") or EVENT_BOUNDS.get(k)
+            if lo_hi and isinstance(v, (int, float)):
+                params[k] = min(lo_hi[1], max(lo_hi[0], v))
         if typ == "supplier_delay" and params.get("supplier_id") not in suppliers:
             errors.append(f"událost {i + 1}: dodavatel {params.get('supplier_id')!r} neexistuje "
                           f"(platné: {', '.join(sorted(suppliers))})")
+        if params.get("category_id") is not None and params["category_id"] not in categories:
+            errors.append(f"událost {i + 1}: kategorie {params['category_id']!r} neexistuje "
+                          f"(platné: {', '.join(sorted(categories))})")
         if params.get("region_id") is not None and params["region_id"] not in regions:
             errors.append(f"událost {i + 1}: region {params['region_id']!r} neexistuje "
                           f"(platné: {', '.join(sorted(regions))})")

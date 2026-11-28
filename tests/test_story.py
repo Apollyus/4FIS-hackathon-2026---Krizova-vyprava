@@ -86,8 +86,13 @@ def test_two_events_in_one_sentence():
 def test_unsupported_is_not_silently_mapped():
     sc = story.scenario_from_story("Manažer prodejny v Plzni krade ze skladu.")
     assert sc.events == [] and sc.interpretation.status == "unsupported" and sc.interpretation.unsupported_parts
-    with pytest.raises(ValueError):
-        story.generate("Manažer prodejny v Plzni krade ze skladu.")
+
+def test_unsupported_story_still_generates_without_events(tmp_path, monkeypatch):
+    from story2data import config
+    monkeypatch.setattr(config, "RUNS_DIR", tmp_path)
+    sc, res = story.generate("Manažer prodejny v Plzni krade ze skladu.")
+    assert sc.events == [] and sc.interpretation.status == "partial"
+    assert sc.interpretation.unsupported_parts and (tmp_path / res.run_id / "dataset.sqlite").exists()
 
 
 def test_bounds_are_clamped():

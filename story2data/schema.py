@@ -120,6 +120,13 @@ TABLES: dict[str, dict] = {
                     "start_date": "DATE", "end_date": "DATE", "channel": "TEXT", "budget_czk": "REAL"},
         "fks": {"region_id": "regions.region_id"},
     },
+    "price_changes": {
+        "layer": "event", "priority": "SHOULD", "owner": "michal",  # z eventů typu price_change (naše slevy/zdražení)
+        "pk": ["price_change_id"],
+        "columns": {"price_change_id": "TEXT", "name": "TEXT", "region_id": "TEXT", "category_id": "TEXT",
+                    "start_date": "DATE", "end_date": "DATE", "change_pct": "REAL"},
+        "fks": {"region_id": "regions.region_id", "category_id": "categories.category_id"},
+    },
     # ---------------- odvozené ----------------
     "supplier_invoices": {
         "layer": "derived", "priority": "SHOULD", "owner": "michal",

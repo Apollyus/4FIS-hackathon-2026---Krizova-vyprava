@@ -26,7 +26,8 @@ from story2data.schema import TABLES
 
 _ID = re.compile(r"^[A-Za-z0-9_]+$")
 _TYPE_CS = {"supplier_delay": "zpoždění dodavatele", "competitor_price_war": "cenová válka konkurenta",
-            "marketing_campaign": "marketingová kampaň"}
+            "marketing_campaign": "marketingová kampaň", "demand_shift": "posun poptávky",
+            "price_change": "změna naší ceny"}
 _LAYER_CS = {"dim": "číselníky", "master": "kmenová data", "event": "události", "derived": "odvozené"}
 
 _WEEKLY = "strftime('%Y-%W', date)"
@@ -130,7 +131,18 @@ def _teacher_md(truth: dict) -> str:
     if decoys:
         out += ["## Falešné stopy", ""]
         out += [f"- {_TYPE_CS.get(e['type'], e['type'])} {e['start_date']} – {e['end_date'] or 'do konce'}: "
-                "zvedá návštěvnost, pokles tržeb nevysvětluje." for e in decoys] + [""]
+                "probíhá současně, pokles tržeb nevysvětluje." for e in decoys] + [""]
+    background = [e for e in events if e.get("role") == "background"]
+    if background:
+        out += ["## Kulisa (běžné vzorce, ne příčina)", ""]
+        out += [f"- {_TYPE_CS.get(e['type'], e['type'])} {e['start_date']} – {e['end_date'] or 'do konce'}, "
+                f"{e['entity'] or 'celá síť'}: {e['params']}" for e in background] + [""]
+    issues = truth.get("data_issues")
+    if issues:
+        out += ["## Záměrné chyby v datech", "",
+                f"- duplicitní zákazníci (nová ID): {len(issues.get('duplicate_customer_ids', []))}",
+                *(f"- prázdné hodnoty v {k}: {v}" for k, v in issues.get("missing_values", {}).items() if v),
+                *(f"- překlepy v {k}: {v}" for k, v in issues.get("typos", {}).items() if v), ""]
     if causes and cf:
         out += ["## Kontrafaktuální dopad", "",
                 f"Ve stejném světě bez příčiny by tržby byly o **{abs(cf.get('gap_pct', 0)):.1f} %** "

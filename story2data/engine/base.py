@@ -24,6 +24,7 @@ class DayDrivers:
     propensity_mult: np.ndarray     # [S, P]  násobič chuti koupit (na návštěvníka)
     lead_time_extra: np.ndarray     # [K]     dny navíc k dodací lhůtě dodavatele (K = počet dodavatelů)
     competitor_index: np.ndarray    # [R, C]  cenový index konkurence (1.0 = stejně drahá, 0.85 = o 15 % levnější)
+    price_mult: np.ndarray = None   # [S, P]  násobič NAŠÍ prodejní ceny (1.0 = ceník); reakci poptávky řeší mechanika
 
     @classmethod
     def neutral(cls, n_stores: int, n_products: int, n_suppliers: int, n_regions: int, n_categories: int) -> "DayDrivers":
@@ -32,6 +33,7 @@ class DayDrivers:
             propensity_mult=np.ones((n_stores, n_products)),
             lead_time_extra=np.zeros(n_suppliers),
             competitor_index=np.ones((n_regions, n_categories)),
+            price_mult=np.ones((n_stores, n_products)),
         )
 
 

@@ -1,36 +1,66 @@
 // Popis typů událostí (české názvy, jednotky, výchozí hodnoty) a převody den <-> datum.
-import { Megaphone, Tags, Truck, type LucideIcon } from 'lucide-react'
-import type { BaselineSummary, EventType, Scenario, ScenarioEvent } from './api/types.ts'
+import { BadgePercent, Megaphone, Tags, TrendingUp, Truck, type LucideIcon } from 'lucide-react'
+import type { BaselineSummary, EventRole, EventType, Scenario, ScenarioEvent } from './api/types.ts'
 import { longDate } from './format.ts'
 import { EVENT_LABEL } from './labels.ts'
 
 type EventKind = {
-  label: string; icon: LucideIcon; param: string; strength: string; unit: string; max: number; initial: number
+  label: string; icon: LucideIcon; param: string; strength: string; unit: string; min: number; max: number; initial: number
   entity: 'supplier_id' | 'region_id'; entityName: string; defaults: ScenarioEvent['params']
+  /** region smí být null = celá síť */
+  wholeNetwork?: boolean
+  /** obecné mechaniky: volitelně jen jedna kategorie (category_id, null = všechny) */
+  category?: boolean
+  /** síla se zobrazuje se znaménkem (+400 %, −20 %) */
+  signed?: boolean
+  hint?: string
 }
+
+export const ROLE_LABEL: Record<EventRole, string> = { cause: 'skutečná příčina', decoy: 'falešná stopa', background: 'kulisa' }
 
 export const EVENT_KINDS: Record<EventType, EventKind> = {
   supplier_delay: {
-    label: EVENT_LABEL.supplier_delay, icon: Truck, param: 'max_delay_days', strength: 'Největší zpoždění dodávek', unit: 'dní', max: 14, initial: 6,
+    label: EVENT_LABEL.supplier_delay, icon: Truck, param: 'max_delay_days', strength: 'Největší zpoždění dodávek', unit: 'dní', min: 0, max: 14, initial: 6,
     entity: 'supplier_id', entityName: 'Dodavatel', defaults: { supplier_id: 'SUP03', max_delay_days: 6 },
   },
   competitor_price_war: {
-    label: EVENT_LABEL.competitor_price_war, icon: Tags, param: 'price_cut_pct', strength: 'O kolik zlevní konkurence', unit: '%', max: 40, initial: 15,
+    label: EVENT_LABEL.competitor_price_war, icon: Tags, param: 'price_cut_pct', strength: 'O kolik zlevní konkurence', unit: '%', min: 0, max: 40, initial: 15,
     entity: 'region_id', entityName: 'Region', defaults: { region_id: 'REG2', price_cut_pct: 15 },
   },
   marketing_campaign: {
-    label: EVENT_LABEL.marketing_campaign, icon: Megaphone, param: 'traffic_uplift_pct', strength: 'O kolik zvedne návštěvnost', unit: '%', max: 40, initial: 12,
-    entity: 'region_id', entityName: 'Kde běží', defaults: { traffic_uplift_pct: 12, region_id: null },
+    label: EVENT_LABEL.marketing_campaign, icon: Megaphone, param: 'traffic_uplift_pct', strength: 'O kolik zvedne návštěvnost', unit: '%', min: 0, max: 40, initial: 12,
+    entity: 'region_id', entityName: 'Kde běží', defaults: { traffic_uplift_pct: 12, region_id: null }, wholeNetwork: true,
+  },
+  demand_shift: {
+    label: EVENT_LABEL.demand_shift, icon: TrendingUp, param: 'change_pct', strength: 'O kolik se změní poptávka', unit: '%', min: -90, max: 500, initial: 20,
+    entity: 'region_id', entityName: 'Kde', defaults: { change_pct: 20, region_id: null, category_id: null },
+    wholeNetwork: true, category: true, signed: true,
+    hint: 'Sezóna, svátky, Black Friday, počasí. Bez kategorie mění návštěvnost, s kategorií jen nákupy v ní.',
+  },
+  price_change: {
+    label: EVENT_LABEL.price_change, icon: BadgePercent, param: 'change_pct', strength: 'Změna ceny (sleva záporně)', unit: '%', min: -70, max: 100, initial: -20,
+    entity: 'region_id', entityName: 'Kde', defaults: { change_pct: -20, region_id: null, category_id: null },
+    wholeNetwork: true, category: true, signed: true,
+    hint: 'Výprodej, akční sleva nebo zdražení. Poptávka zareaguje podle cenové citlivosti kategorie.',
   },
 }
 
 export function entityLabel(event: ScenarioEvent, baseline?: BaselineSummary) {
-  const id = event.params[EVENT_KINDS[event.type].entity]
-  if (id == null) return 'celá síť'
-  const found = event.type === 'supplier_delay'
+  const kind = EVENT_KINDS[event.type]
+  const id = event.params[kind.entity]
+  const where = id == null ? 'celá síť' : (event.type === 'supplier_delay'
     ? baseline?.suppliers.find((x) => x.supplier_id === id)?.name
-    : baseline?.regions.find((x) => x.region_id === id)?.name
-  return found ?? String(id)
+    : baseline?.regions.find((x) => x.region_id === id)?.name) ?? String(id)
+  const cat = kind.category ? event.params.category_id : null
+  if (cat == null) return where
+  return `${baseline?.categories.find((x) => x.category_id === cat)?.name ?? String(cat)}, ${where}`
+}
+
+/** Síla události s jednotkou, u obecných mechanik se znaménkem: „+400 %“, „−20 %“. */
+export function strengthLabel(event: ScenarioEvent) {
+  const kind = EVENT_KINDS[event.type]
+  const v = Number(event.params[kind.param] ?? kind.initial)
+  return `${kind.signed && v > 0 ? '+' : ''}${v.toLocaleString('cs-CZ')} ${kind.unit}`
 }
 
 const startMs = (scenario: Scenario) => Date.parse(`${scenario.period.start}T00:00:00Z`)
@@ -68,8 +98,8 @@ const DIFFICULTY: Record<Scenario['difficulty'], string> = { easy: 'lehká', med
 export function describeEvent(scenario: Scenario, event: ScenarioEvent, baseline?: BaselineSummary) {
   const kind = EVENT_KINDS[event.type]
   const end = event.duration_days ? longDate(dayToDate(scenario, Math.min(scenario.period.days, event.start_day + event.duration_days) - 1)) : 'konce období'
-  const decoy = event.role === 'decoy' ? ' (falešná stopa)' : ''
-  return `${kind.label}, ${entityLabel(event, baseline)}: ${event.params[kind.param]} ${kind.unit}, od ${longDate(dayToDate(scenario, event.start_day))} do ${end}${decoy}`
+  const role = event.role === 'cause' ? '' : ` (${ROLE_LABEL[event.role]})`
+  return `${kind.label}, ${entityLabel(event, baseline)}: ${strengthLabel(event)}, od ${longDate(dayToDate(scenario, event.start_day))} do ${end}${role}`
 }
 
 /** Co se mezi dvěma scénáři změnilo, česky po řádcích (pro shrnutí po „Upravit větou“). */
@@ -85,7 +115,7 @@ export function describeChanges(before: Scenario, after: Scenario, baseline?: Ba
   // události párujeme podle typu a dodavatele/regionu (ID se po úpravě přečíslují), pak podle pořadí v typu
   const left = [...after.events]
   const take = (e: ScenarioEvent) => {
-    const entity = (x: ScenarioEvent) => x.params[EVENT_KINDS[x.type].entity] ?? null
+    const entity = (x: ScenarioEvent) => `${x.params[EVENT_KINDS[x.type].entity] ?? ''}|${x.params.category_id ?? ''}`
     const i = left.findIndex((x) => x.type === e.type && entity(x) === entity(e))
     const j = i >= 0 ? i : left.findIndex((x) => x.type === e.type)
     return j >= 0 ? left.splice(j, 1)[0] : undefined
@@ -107,11 +137,11 @@ function eventParts(scenario: Scenario, event: ScenarioEvent, baseline?: Baselin
   const end = event.duration_days ? longDate(dayToDate(scenario, Math.min(scenario.period.days, event.start_day + event.duration_days) - 1)) : 'konec období'
   return {
     [kind.entityName.toLowerCase()]: entityLabel(event, baseline),
-    síla: `${event.params[kind.param]} ${kind.unit}`,
+    síla: strengthLabel(event),
     začátek: longDate(dayToDate(scenario, event.start_day)),
     konec: end,
     náběh: `${event.ramp_days} d`,
-    role: event.role === 'cause' ? 'příčina' : 'falešná stopa',
+    role: ROLE_LABEL[event.role],
   }
 }
 
@@ -120,6 +150,8 @@ export function brokenEvents(scenario: Scenario, baseline?: BaselineSummary) {
   if (!baseline) return []
   return scenario.events.filter((e) => {
     const id = e.params[EVENT_KINDS[e.type].entity]
+    const cat = EVENT_KINDS[e.type].category ? e.params.category_id : null
+    if (cat != null && !baseline.categories.some((x) => x.category_id === cat)) return true
     if (id == null) return false
     return e.type === 'supplier_delay' ? !baseline.suppliers.some((x) => x.supplier_id === id) : !baseline.regions.some((x) => x.region_id === id)
   })

@@ -20,7 +20,7 @@ function leversFor(event: ScenarioEvent, scenario: Scenario): Lever[] {
   const kind = EVENT_KINDS[event.type]
   const days = scenario.period.days
   return [
-    { field: kind.param, label: kind.strength, unit: kind.unit, from: 0, to: kind.max, min: 0, max: Math.max(kind.max, 60) },
+    { field: kind.param, label: kind.strength, unit: kind.unit, from: Math.max(kind.min, -50), to: kind.max, min: kind.min, max: Math.max(kind.max, 60) },
     { field: 'start_day', label: 'Začátek události', unit: 'den', from: 0, to: Math.max(1, days - 30), min: 0, max: days - 1 },
     { field: 'ramp_days', label: 'Náběh do plné síly', unit: 'dní', from: 0, to: 28, min: 0, max: days },
     { field: 'duration_days', label: 'Délka trvání (0 = do konce)', unit: 'dní', from: 14, to: days, min: 0, max: days },

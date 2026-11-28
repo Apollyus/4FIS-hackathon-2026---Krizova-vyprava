@@ -1,0 +1,106 @@
+{
+  "world_id": "eshop",
+  "name": "Zrnko",
+  "domain": "e-shop s výběrovou kávou",
+  "description": "~2 000 zákazníků, ~40 produktů, ~12 000 objednávek za rok. V dubnu týdenní výpadek dopravce PPL.",
+  "seed": 42,
+  "start": "2026-01-01",
+  "days": 365,
+  "tables": [
+    {
+      "name": "customers", "label": "Zákazníci", "kind": "entity", "id_column": "customer_id", "id_prefix": "C",
+      "rows": 2000, "active_from": "registered_date",
+      "columns": [
+        {"name": "full_name", "kind": "text", "text": "person_name", "label": "Jméno"},
+        {"name": "email", "kind": "text", "text": "email", "label": "E-mail"},
+        {"name": "city", "kind": "text", "text": "city", "label": "Město"},
+        {"name": "segment", "kind": "category", "label": "Segment",
+         "choices": [{"value": "předplatitel", "weight": 15}, {"value": "běžný", "weight": 85}]},
+        {"name": "registered_date", "kind": "date", "label": "Registrace", "start_offset_days": -700, "end_offset_days": 330}
+      ]
+    },
+    {
+      "name": "products", "label": "Produkty", "kind": "entity", "id_column": "product_id", "id_prefix": "P",
+      "rows": 40, "ref_weight_column": "popularity",
+      "columns": [
+        {"name": "name", "kind": "text", "label": "Název",
+         "cycle_values": ["Etiopie Yirgacheffe", "Kolumbie Huila", "Brazílie Santos", "Keňa AA", "Guatemala Antigua", "Espresso směs Klasik", "Espresso směs Crema", "Bezkofeinová Kolumbie", "Rwanda Nyamasheke", "Kostarika Tarrazú",
+                          "Etiopie mletá", "Brazílie mletá", "Espresso mletá", "Filtr směs mletá", "Moka směs mletá", "Kapsle Lungo", "Kapsle Ristretto", "Kapsle Decaf", "Kapsle Caramel", "Kapsle Vanilka",
+                          "Ruční mlýnek Classic", "Ruční mlýnek Pro", "Elektrický mlýnek Burr", "Elektrický mlýnek Mini", "Mlýnek Travel",
+                          "Moka konvička 3 šálky", "Moka konvička 6 šálků", "French press 0,6 l", "Dripper V60", "Aeropress", "Pákový kávovar Home", "Filtrovač Batch",
+                          "Filtrační papírky", "Váha s časovačem", "Konvice s husím krkem", "Tamper", "Odvápňovač", "Dóza na kávu", "Šálek espresso", "Dárkový balíček"]},
+        {"name": "category", "kind": "category", "label": "Kategorie",
+         "cycle_values": ["zrnková káva", "zrnková káva", "zrnková káva", "zrnková káva", "zrnková káva", "zrnková káva", "zrnková káva", "zrnková káva", "zrnková káva", "zrnková káva",
+                          "mletá káva", "mletá káva", "mletá káva", "mletá káva", "mletá káva", "kapsle", "kapsle", "kapsle", "kapsle", "kapsle",
+                          "mlýnky", "mlýnky", "mlýnky", "mlýnky", "mlýnky",
+                          "kávovary", "kávovary", "kávovary", "kávovary", "kávovary", "kávovary", "kávovary",
+                          "příslušenství", "příslušenství", "příslušenství", "příslušenství", "příslušenství", "příslušenství", "příslušenství", "příslušenství"]},
+        {"name": "price", "kind": "number", "label": "Cena (Kč)", "decimals": 0,
+         "cycle_values": ["389", "359", "289", "449", "369", "319", "339", "349", "429", "399",
+                          "299", "259", "279", "249", "269", "149", "149", "159", "169", "169",
+                          "1290", "2190", "3490", "1890", "990",
+                          "590", "790", "690", "490", "1190", "8990", "4290",
+                          "129", "890", "1090", "490", "199", "349", "229", "999"]},
+        {"name": "popularity", "kind": "number", "label": "Oblíbenost", "decimals": 2,
+         "cycle_values": ["3", "3", "2.5", "2", "2", "4", "3", "1.2", "1.5", "1.5",
+                          "1.5", "1.2", "1.5", "1", "1", "2.5", "2", "1", "1", "1",
+                          "0.4", "0.3", "0.2", "0.3", "0.3",
+                          "0.4", "0.3", "0.4", "0.5", "0.4", "0.05", "0.1",
+                          "1", "0.2", "0.2", "0.2", "0.4", "0.3", "0.4", "0.3"]}
+      ]
+    },
+    {
+      "name": "orders", "label": "Objednávky", "kind": "fact", "id_column": "order_id", "id_prefix": "O",
+      "per_table": "customers", "per_row_daily_rate": 0.0112,
+      "weekday_profile": [1.15, 1.1, 1.05, 1.0, 0.95, 0.8, 0.95],
+      "month_profile": [1.05, 1.0, 1.0, 1.0, 0.95, 0.9, 0.75, 0.75, 1.0, 1.05, 1.15, 1.35],
+      "hour_profile": [0.3, 0.2, 0.1, 0.1, 0.1, 0.2, 0.5, 1.2, 2, 2.5, 2.5, 2.5, 3, 2.5, 2.2, 2.2, 2.4, 2.8, 3.2, 4, 4.5, 4, 2.5, 1],
+      "columns": [
+        {"name": "customer_id", "kind": "ref", "ref_table": "customers", "label": "Zákazník"},
+        {"name": "segment", "kind": "copy", "source": "customer_id.segment", "label": "Segment zákazníka"},
+        {"name": "carrier", "kind": "category", "label": "Dopravce",
+         "choices": [{"value": "PPL", "weight": 45}, {"value": "Zásilkovna", "weight": 40}, {"value": "Česká pošta", "weight": 15}]},
+        {"name": "payment_method", "kind": "category", "label": "Platba",
+         "choices": [{"value": "karta", "weight": 65}, {"value": "převod", "weight": 15}, {"value": "dobírka", "weight": 20}]},
+        {"name": "status", "kind": "category", "label": "Stav",
+         "choices": [{"value": "doručeno", "weight": 97}, {"value": "zrušeno", "weight": 3}]}
+      ]
+    },
+    {
+      "name": "order_items", "label": "Položky objednávek", "kind": "fact", "id_column": "item_id", "id_prefix": "IT",
+      "parent_table": "orders", "per_parent_mean": 1.7, "per_parent_max": 8,
+      "columns": [
+        {"name": "product_id", "kind": "ref", "ref_table": "products", "label": "Produkt"},
+        {"name": "category", "kind": "copy", "source": "product_id.category", "label": "Kategorie"},
+        {"name": "quantity", "kind": "integer", "label": "Množství", "dist": "lognormal", "mean": 1.3, "sd": 0.6, "min": 1, "max": 6},
+        {"name": "unit_price", "kind": "copy", "source": "product_id.price", "label": "Cena za kus"},
+        {"name": "line_total", "kind": "formula", "formula": "quantity * unit_price", "label": "Celkem", "decimals": 2},
+        {"name": "returned", "kind": "bool", "label": "Vráceno", "p_true": 0.02}
+      ]
+    }
+  ],
+  "effects": [
+    {"id": "subscribers", "label": "Předplatitelé (15 % zákazníků) nakupují ~4× častěji – asi 40 % tržeb", "role": "background",
+     "table": "orders", "kind": "rate", "factor": 3.8, "where": [{"column": "customer_id.segment", "op": "eq", "value": "předplatitel"}]},
+    {"id": "black_friday_orders", "label": "Black Friday: 5× víc objednávek", "role": "background", "table": "orders",
+     "kind": "rate", "factor": 5, "start": "2026-11-27", "end": "2026-11-27"},
+    {"id": "black_friday_discount", "label": "Black Friday: sleva 20 %", "role": "background", "table": "order_items",
+     "kind": "value", "column": "unit_price", "factor": 0.8, "start": "2026-11-27", "end": "2026-11-27"},
+    {"id": "grinder_returns", "label": "Mlýnky se vrací nejčastěji (~12 %)", "role": "background", "table": "order_items",
+     "kind": "share", "column": "returned", "share_value": "true", "share": 0.12,
+     "where": [{"column": "category", "op": "eq", "value": "mlýnky"}]},
+    {"id": "ppl_outage_switch", "label": "Výpadek PPL: zákazníci přechází na Zásilkovnu", "role": "cause", "table": "orders",
+     "kind": "share", "column": "carrier", "share_value": "Zásilkovna", "share": 0.8, "start": "2026-04-13", "end": "2026-04-26"},
+    {"id": "ppl_outage_cancel", "label": "Výpadek PPL: objednávky s PPL se ruší", "role": "cause", "table": "orders",
+     "kind": "share", "column": "status", "share_value": "zrušeno", "share": 0.55, "start": "2026-04-13", "end": "2026-04-19",
+     "where": [{"column": "carrier", "op": "eq", "value": "PPL"}]}
+  ],
+  "data_issues": [
+    {"table": "customers", "kind": "duplicate", "pct": 3},
+    {"table": "customers", "column": "city", "kind": "missing", "pct": 5},
+    {"table": "customers", "column": "email", "kind": "typo", "pct": 3}
+  ],
+  "notes": [],
+  "unsupported_parts": [],
+  "source_text": "E-shop „Zrnko“ (výběrová káva); zákazníci (~2 000), produkty (~40), objednávky (~12 000); Black Friday 27. 11.: zhruba 5× víc objednávek než běžný den, průměrná sleva 20 %; léto je slabší: červenec a srpen o ~25 % méně objednávek; předplatitelé tvoří asi 15 % zákazníků, ale ~40 % tržeb; duben: výpadek dopravce PPL na týden, víc zrušených objednávek a pak skok u Zásilkovny; asi 3 % objednávek se vrací, nejvíc u mlýnků; duplicitní zákazníci, chybějící město, překlep v e-mailu."
+}

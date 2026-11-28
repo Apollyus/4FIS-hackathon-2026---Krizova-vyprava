@@ -24,7 +24,7 @@ REST API (David, story2data/api/main.py) volá jen funkce z §7  ──▶  Reac
 ## 2. Scénář (`story2data/scenario.py`)
 
 - Vzory: `contracts/examples/*.json` (supplier_delay, price_war, no_event, combo).
-- Události mají `start_day` jako **offset od `period.start`**, `ramp_days` (lineární náběh), `duration_days` (None = do konce), `role`: `cause` | `decoy`.
+- Události mají `start_day` jako **offset od `period.start`**, `ramp_days` (lineární náběh), `duration_days` (None = do konce), `role`: `cause` (příčina) | `decoy` (falešná stopa) | `background` (kulisa: sezónnost, běžné svátky – v kontrafaktuálu zůstává, nic nevysvětluje).
 - `Event.intensity(day)` → 0..1. Engine ji násobí parametry mechaniky.
 - Podporované typy (katalog, nic jiného interpreter nesmí vyrobit):
 
@@ -33,6 +33,12 @@ REST API (David, story2data/api/main.py) volá jen funkce z §7  ──▶  Reac
 | `supplier_delay` | `supplier_id`, `max_delay_days` | `lead_time_extra[supplier]` | MUST |
 | `competitor_price_war` | `region_id`, `price_cut_pct` | `competitor_index`, `traffic_mult` a `propensity_mult` v regionu (hlavně cenově citlivé kategorie) | MUST |
 | `marketing_campaign` | `traffic_uplift_pct`, volitelně `region_id` | `traffic_mult` | MUST (jednoduchá, typicky decoy) |
+| `demand_shift` | `change_pct` (−90 až +900), volitelně `region_id`, `category_id` | bez kategorie `traffic_mult`, s kategorií `propensity_mult` jen v ní | obecná: sezóna, svátky, Black Friday, počasí |
+| `price_change` | `change_pct` (−70 až +100, sleva záporně), volitelně `region_id`, `category_id` | `price_mult` (skokem, bez náběhu) + `propensity_mult` podle elasticity kategorie | obecná: naše slevy, výprodej, zdražení; v datech tabulka `price_changes` |
+
+- Obecné typy (`demand_shift`, `price_change`) skládají většinu „co se v datech stalo“; jedna věta může dát víc událostí (Black Friday = `demand_shift +400` + `price_change −20` na 1 den). Volitelné parametry a meze: `scenario.EVENT_OPTIONAL_PARAMS`, `scenario.EVENT_BOUNDS`.
+- `Scenario.data_issues` (volitelné, None = čistá data): `duplicate_customers_pct`, `missing_values_pct`, `typos_pct`. Simulaci nemění, aplikuje se na hotové tabulky (`data/quality.py`) – duplicitní zákazník s novým ID, prázdné `customers.segment` / `stores.city`, překlepy v `products.name` / `stores.city`. Klíče zůstávají platné (kontroly 1–2 projdou). Co přesně je pokažené, je v `_truth/ground_truth.json` → `data_issues`.
+- Co simulace neumí (vratky, předplatné, dopravci a doručení, rušení objednávek, platby…), jde do `interpretation.unsupported_parts`. Když z textu nejde žádná událost, `story.generate` vyrobí firmu bez událostí (status `partial`) místo chyby.
 
 - `Scenario.counterfactual()` = stejný scénář bez `cause` eventů. `Scenario.run_id()` = `<scenario_id>-s<seed>-<hash8>` (deterministické → cache).
 - **Měřítko `scale`** (demo/full) data zatím nemění, proto se do hashe počítá vždy jako `demo` (jeden svět = jedno `run_id`). Až začne data ovlivňovat, odstranit normalizaci v `Scenario.content_hash` a zvýšit `DATA_VERSION`.
@@ -42,7 +48,7 @@ REST API (David, story2data/api/main.py) volá jen funkce z §7  ──▶  Reac
 
 ## 3. ID entit (generuje baseline, deterministicky ze seed + company)
 
-`REG1..`, `ST01..`, `SUP01..`, `CAT01..`, `P0001..`, `C00001..`, `PO000001..`, `D000001..`, `T0000001..`, `CMP0001..`.
+`REG1..`, `ST01..`, `SUP01..`, `CAT01..`, `P0001..`, `C00001..`, `PO000001..`, `D000001..`, `T0000001..`, `CMP0001..`, `PC0001..` (naše změny cen).
 Každý dodavatel zásobuje 1–2 kategorie, každá kategorie má ≥ 2 dodavatele (substituce). Defaultní company musí obsahovat `SUP03`, `SUP05`, `REG1`, `REG2`, `REG3`.
 
 **Kontext firmy z příběhu** (volitelná pole `Company`, výchozí `None` = číselníky baseline podle pořadí a seedu):
@@ -58,7 +64,7 @@ Délky nesmí přesáhnout `n_regions` / `n_stores` (součet měst) / `n_categor
 ## 4. Simulace (`types.SimResult`, `engine/base.py`)
 
 - **Granularita: store × product × den, agregovaně.** Jednotlivé účtenky vznikají až v datové vrstvě. Smyčka jen přes dny (180), uvnitř numpy pole `[S, P]`.
-- Mechaniky mění jen `DayDrivers` (`traffic_mult[S]`, `propensity_mult[S,P]`, `lead_time_extra[K]`, `competitor_index[R,C]`). Následky počítají sdílená pravidla v `engine/rules.py`.
+- Mechaniky mění jen `DayDrivers` (`traffic_mult[S]`, `propensity_mult[S,P]`, `lead_time_extra[K]`, `competitor_index[R,C]`, `price_mult[S,P]` = naše prodejní cena vůči ceníku; `store_product_daily.unit_price` je skutečná denní cena). Následky počítají sdílená pravidla v `engine/rules.py`.
 - **Náhoda jen přes `rng.gen(seed, stream, day)` s pevným tvarem polí** (losuj celé `[S,P]`, i když potřebuješ pár prvků). Jinak kontrafaktuál a diff nefungují.
 - `SimResult.store_product_daily` obsahuje i latentní `demand`, `lost`, `substituted_in` – ty se **neexportují**, jdou jen do ground truth.
 
@@ -92,7 +98,7 @@ runs/<run_id>/
 | 6 | příjem = dodávky | `sum(received)` po store×product×den = `sum(qty_delivered)` dodávek toho dne |
 | 7 | prodej = účtenky | `sum(sold)` v inventory_daily = `sum(qty)` v transaction_items po store×product×den |
 | 8 | účtenky sedí | `total_amount = sum(line_amount)`, `n_items = počet řádků`, `line_amount = qty × unit_price` |
-| 9 | ceny | `unit_price` na řádku = ceník produktu (> 0) |
+| 9 | ceny | `unit_price` na řádku = ceník produktu, nebo ceník × (1 + `change_pct`) některé naší změny ceny z `price_changes` (tolerance 1 haléř), vždy > 0 |
 | 10 | návštěvnost ≥ nákupy | `visitors >= count(transactions)` po store×den |
 | 11 | období | všechna data v `[period.start, period.start + days)` |
 | 12 | stížnosti | `complaint.date` v období, reason ∈ {out_of_stock, price, quality, service} |
@@ -158,7 +164,7 @@ Změna endpointu = změna `api/main.py` + `frontend/src/api/types.ts` + `client.
 
 ```json
 {
-  "primary_cause": {"type": "supplier_delay | competitor_price_war | none | other", "entity": "SUP03"},
+  "primary_cause": {"type": "supplier_delay | competitor_price_war | demand_shift | price_change | none | other", "entity": "SUP03"},
   "start_date": "2026-03-02",
   "affected": {"categories": ["CAT02"], "regions": [], "stores": []},
   "impact_estimate_pct": 12.5,

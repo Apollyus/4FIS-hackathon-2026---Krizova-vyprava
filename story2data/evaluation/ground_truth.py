@@ -43,7 +43,8 @@ PROPAGATION_METRICS: dict[str, tuple[str, float, str]] = {
 # ----------------------------------------------------------------------------- rozsah událostí
 
 def _event_entity(e: Event) -> str | None:
-    return e.params.get("supplier_id") or e.params.get("region_id")
+    # obecné mechaniky: nejužší cíl (kategorie, jinak region; obojí None = celá síť)
+    return e.params.get("supplier_id") or e.params.get("category_id") or e.params.get("region_id")
 
 
 def _event_scope(e: Event, baseline: Baseline) -> dict:
@@ -61,10 +62,10 @@ def _event_scope(e: Event, baseline: Baseline) -> dict:
         affected_stores = list(stores.loc[stores["region_id"] == region, "store_id"])
         sensitive = list(cats.loc[cats["price_sensitivity"] == "high", "category_id"])
         affected_cats = sorted(sensitive or list(cats.loc[cats["price_sensitivity"] == "medium", "category_id"]))
-    else:  # marketing_campaign
-        region = e.params.get("region_id")
+    else:  # marketing_campaign, demand_shift, price_change: volitelně region a kategorie
+        region, category = e.params.get("region_id"), e.params.get("category_id")
         affected_stores = (list(stores.loc[stores["region_id"] == region, "store_id"]) if region else all_stores)
-        affected_cats = all_cats
+        affected_cats = [category] if category else all_cats
     prod_ids = list(products.loc[products["category_id"].isin(affected_cats), "product_id"])
     supplier_prods = (list(products.loc[products["supplier_id"] == supplier, "product_id"])
                       if supplier else prod_ids)
@@ -244,7 +245,12 @@ def write_ground_truth(truth_dir: Path, scenario: Scenario, baseline: Baseline,
     truth_dir.mkdir(parents=True, exist_ok=True)
     daily = counterfactual_daily(scenario, baseline, sim, sim_cf)
     truth = build_ground_truth(scenario, baseline, sim, sim_cf, daily)
+    payload = dataclasses.asdict(truth)
+    if scenario.data_issues and scenario.data_issues.any():     # co přesně je v datech pokažené
+        from story2data.data.quality import describe_issues
+        payload["data_issues"] = describe_issues(
+            scenario, {t: getattr(baseline, t) for t in ("customers", "stores", "products")})
     (truth_dir / "ground_truth.json").write_text(
-        json.dumps(dataclasses.asdict(truth), indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+        json.dumps(payload, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
     daily.to_csv(truth_dir / "counterfactual_daily.csv", index=False)
     return truth
