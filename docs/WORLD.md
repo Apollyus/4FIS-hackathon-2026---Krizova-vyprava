@@ -2,8 +2,11 @@
 
 Maloobchodní simulace (`story2data/engine`, `scenario.py`) umí jednu firmu: síť prodejen se zásobami a účtenkami.
 **Obecný svět** (`story2data/world/`) si datový model navrhuje sám podle popisu – posilovna, e-shop, autoservis,
-knihovna, škola… V UI je to stránka **Libovolný obor** (`/world`), v API prefix `/api/world`.
-Běhy žijí odděleně v `runs/world/`, takže stávající stránky (Data, Vyšetřování, Lab, Agent) se nemění.
+knihovna, škola… V UI je součástí původního toku: **Scénář → režim „Jiný obor“** (popis → datový model → úprava → data),
+hotový svět se vybírá ve stejném výběru případu nahoře (skupina „Jiný obor“, v URL `?run=world:<run_id>`) a zobrazí se
+na stránce **Data** (model, kontroly, průběh, tabulky, SQL, export, odhalení pravdy). Vyšetřování, Lab a Agent zatím
+umí jen síť prodejen a u světa to řeknou. Když „Z pár vět“ nepochopí celé zadání, nabídne „Zkusit jako jiný obor“.
+V API je prefix `/api/world`, běhy žijí v `runs/world/`.
 
 ```
 text ──LLM──> WorldSpec ──generate──> tabulky ──> dataset.sqlite + kontroly + ground truth

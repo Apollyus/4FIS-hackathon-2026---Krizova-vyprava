@@ -1,18 +1,21 @@
-// Libovolný obor: text -> vlastní datový model a vzorce (LLM) -> dataset -> průzkum dat -> odhalení pravdy.
-// Backend: story2data/world (běhy v runs/world, nezávislé na maloobchodní simulaci a výběru běhu v hlavičce).
+// Jiný obor než síť prodejen: text -> vlastní datový model a vzorce (LLM) -> dataset -> průzkum dat -> odhalení pravdy.
+// Backend: story2data/world (běhy v runs/world). V aplikaci je to režim stránky Scénář (WorldBuilder) a stránka Data
+// pro vybraný svět (WorldData); ve výběru případu nese běh předponu „world:“ (viz worldRunId).
 import { Accordion, Button, Pagination, Select, Table, Textarea, TextInput } from '@mantine/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Boxes, Database, Download, Eye, Globe, History, Play, Sparkles, Table2, Terminal, Wand2 } from 'lucide-react'
+import { ArrowRight, Boxes, Database, Download, Eye, Globe, Play, Sparkles, Table2, Terminal, Wand2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { worldApi, type Row, type WorldCondition, type WorldEffect, type WorldSpec, type WorldTable } from '../api/world.ts'
-import { ChartTooltip, Legend, seriesColor } from '../components/charts.tsx'
-import { Empty, ErrorNote, Loading, Note, PageHeader, Panel, Tag } from '../components/ui.tsx'
+import { worldApi, WORLD_PREFIX, type Row, type WorldCondition, type WorldEffect, type WorldSpec, type WorldTable } from '../api/world.ts'
+import { useNavigate } from 'react-router-dom'
+import { ChartTooltip, Legend, seriesColor } from './charts.tsx'
+import { ErrorNote, Loading, Note, PageHeader, Panel, Tag } from './ui.tsx'
+import { useRunState } from '../RunState.tsx'
 
 const KEY = 'story2data.world-draft'
-type Draft = { text: string; spec: WorldSpec | null; runId: string | null }
+type Draft = { text: string; spec: WorldSpec | null }
 const loadDraft = (): Draft => {
-  try { return { text: '', spec: null, runId: null, ...JSON.parse(sessionStorage.getItem(KEY) ?? '{}') } } catch { return { text: '', spec: null, runId: null } }
+  try { return { text: '', spec: null, ...JSON.parse(sessionStorage.getItem(KEY) ?? '{}') } } catch { return { text: '', spec: null } }
 }
 const saveDraft = (d: Draft) => { try { sessionStorage.setItem(KEY, JSON.stringify(d)) } catch { /* plné úložiště */ } }
 
@@ -68,7 +71,7 @@ function columnHint(c: WorldTable['columns'][number]) {
 }
 
 // ------------------------------------------------------------------ datový model a vzorce
-function SpecView({ spec }: { spec: WorldSpec }) {
+function SpecView({ spec, hideEffects = false }: { spec: WorldSpec; hideEffects?: boolean }) {
   return (
     <>
       <Panel icon={Boxes} title={`Datový model: ${spec.name}`} subtitle={`${spec.domain} · ${czDate(spec.start)} – ${spec.days} dní · seed ${spec.seed}`}>
@@ -95,7 +98,7 @@ function SpecView({ spec }: { spec: WorldSpec }) {
           ))}
         </div>
       </Panel>
-      <Panel icon={Sparkles} title="Co se v datech děje" subtitle="Vzorce a změny, ze kterých se data vygenerují. Příčinu má analytik v datech najít, kulisa je běžný provoz.">
+      {!hideEffects && <Panel icon={Sparkles} title="Co se v datech děje" subtitle="Vzorce a změny, ze kterých se data vygenerují. Příčinu má analytik v datech najít, kulisa je běžný provoz.">
         {spec.effects.length === 0 ? <p className="hint">Žádné změny – jen základní provoz.</p> : (
           <Table className="data-table" verticalSpacing={6}>
             <Table.Thead><Table.Tr><Table.Th>Co</Table.Th><Table.Th>Role</Table.Th><Table.Th>Změna</Table.Th><Table.Th>Kdy</Table.Th><Table.Th>Pro koho</Table.Th></Table.Tr></Table.Thead>
@@ -118,7 +121,7 @@ function SpecView({ spec }: { spec: WorldSpec }) {
         {spec.data_issues.length > 0 && (
           <p className="hint">Záměrné chyby v datech: {spec.data_issues.map((d) => `${d.kind === 'duplicate' ? 'duplicity' : d.kind === 'missing' ? 'prázdné' : 'překlepy'} ${d.table}${d.column ? `.${d.column}` : ''} ${num(d.pct, 1)} %`).join(', ')}</p>
         )}
-      </Panel>
+      </Panel>}
     </>
   )
 }
@@ -269,11 +272,11 @@ function TruthView({ runId }: { runId: string }) {
   )
 }
 
-function RunView({ runId }: { runId: string }) {
+/** Stránka Data pro vybraný svět: kontroly, týdenní průběh, tabulky, SQL, export a odhalení pravdy. */
+export function WorldData({ runId }: { runId: string }) {
   const run = useQuery({ queryKey: ['world-run', runId], queryFn: () => worldApi.run(runId) })
   const weekly = useQuery({ queryKey: ['world-weekly', runId], queryFn: () => worldApi.weekly(runId) })
   const [revealed, setRevealed] = useState(false)
-  useEffect(() => setRevealed(false), [runId])
   const chart = useMemo(() => {
     const byWeek = new Map<string, Record<string, string | number>>()
     for (const r of weekly.data ?? []) {
@@ -291,7 +294,9 @@ function RunView({ runId }: { runId: string }) {
   const example = firstFact ? `SELECT strftime('%Y-%m', date) AS mesic, COUNT(*) AS pocet\nFROM ${firstFact.name}\nGROUP BY mesic\nORDER BY mesic` : 'SELECT 1'
   return (
     <>
-      <Panel icon={Database} title={`Data: ${meta.name}`} subtitle={`${Object.keys(meta.rows).length} tabulek · ${num(Object.values(meta.rows).reduce((a, b) => a + b, 0))} řádků · vytvořeno za ${num(meta.timings.total ?? 0, 1)} s`}
+      <PageHeader icon={Database} title="Data" subtitle={`${meta.name} (${meta.domain}): datový model navrhla AI podle popisu firmy. Kontroly konzistence, průběh v čase, tabulky a vlastní SQL.`} />
+      <SpecView spec={spec} hideEffects={!revealed} />
+      <Panel icon={Database} title="Přehled dat" subtitle={`${Object.keys(meta.rows).length} tabulek · ${num(Object.values(meta.rows).reduce((a, b) => a + b, 0))} řádků · vytvořeno za ${num(meta.timings.total ?? 0, 1)} s`}
         actions={<Button component="a" href={worldApi.exportUrl(runId)} variant="default" leftSection={<Download size={14} />}>CSV (ZIP)</Button>}>
         <Note tone={meta.n_checks_passed === meta.n_checks ? 'green' : 'red'} title={`Prošlo ${meta.n_checks_passed} z ${meta.n_checks} kontrol konzistence`}>
           <Accordion variant="unstyled" chevronPosition="left">
@@ -316,103 +321,88 @@ function RunView({ runId }: { runId: string }) {
   )
 }
 
-// ------------------------------------------------------------------ stránka
-export default function WorldPage() {
+// ------------------------------------------------------------------ režim „Jiný obor“ na stránce Scénář
+export function WorldBuilder({ initialText }: { initialText?: string }) {
   const queryClient = useQueryClient()
-  const [draft, setDraft] = useState<Draft>(loadDraft)
+  const navigate = useNavigate()
+  const { setRunId } = useRunState()
+  const [draft, setDraft] = useState<Draft>(() => (initialText ? { ...loadDraft(), text: initialText } : loadDraft()))
   const update = (next: Partial<Draft>) => setDraft((d) => { const n = { ...d, ...next }; saveDraft(n); return n })
   const [instruction, setInstruction] = useState('')
   const [since, setSince] = useState(0)
   const examples = useQuery({ queryKey: ['world-examples'], queryFn: worldApi.examples })
-  const runs = useQuery({ queryKey: ['world-runs'], queryFn: worldApi.runs })
   const interpret = useMutation({
     mutationFn: (text: string) => { setSince(Date.now()); return worldApi.interpret(text) },
-    onSuccess: (spec) => update({ spec, runId: null }),
+    onSuccess: (spec) => update({ spec }),
   })
   const edit = useMutation({
     mutationFn: ({ text, spec }: { text: string; spec: WorldSpec }) => { setSince(Date.now()); return worldApi.edit(text, spec) },
-    onSuccess: (spec) => { update({ spec, runId: null }); setInstruction('') },
+    onSuccess: (spec) => { update({ spec }); setInstruction('') },
   })
   const create = useMutation({
-    mutationFn: (spec: WorldSpec) => worldApi.createRun(spec),
-    onSuccess: (run) => { update({ runId: run.meta.run_id }); void queryClient.invalidateQueries({ queryKey: ['world-runs'] }) },
+    mutationFn: (spec: WorldSpec) => { setSince(Date.now()); return worldApi.createRun(spec) },
+    onSuccess: async (run) => {
+      await queryClient.invalidateQueries({ queryKey: ['world-runs'] })
+      const id = `${WORLD_PREFIX}${run.meta.run_id}`
+      setRunId(id)
+      navigate(`/data?run=${encodeURIComponent(id)}`)
+    },
   })
   const busy = interpret.isPending || edit.isPending
   const spec = draft.spec
 
   return (
-    <div className="stack">
-      <PageHeader icon={Globe} title="Libovolný obor" subtitle="Popište jakoukoli firmu – posilovnu, e-shop, autoservis, školu. AI navrhne vlastní tabulky a vzorce chování a z nich vzniknou propojená data s příčinou k nalezení." />
-
-      <Panel icon={Wand2} title="1. Popis firmy" subtitle="Co firma dělá, jaké má zákazníky a záznamy, jak se chová v čase a co se v ní změnilo.">
-        <div className="stack">
-          <div className="row">
-            <span className="hint">Vzory:</span>
-            {(examples.data ?? []).map((ex) => (
-              <button key={ex.world_id} type="button" className="chip" onClick={() => { update({ text: ex.source_text, spec: ex, runId: null }); interpret.reset() }}>{ex.domain}</button>
-            ))}
-          </div>
-          <Textarea value={draft.text} onChange={(e) => update({ text: e.currentTarget.value })} autosize minRows={4} maxRows={14} aria-label="Popis firmy"
-            placeholder="Např. Síť posiloven ve 4 městech, ~3 500 členů s měsíční nebo roční permanentkou. Špička ve všední dny 17–19 h. V lednu boom nových členů, v létě útlum. Od září zdražila měsíční permanentka a odcházejí studenti." />
-          <div className="row between">
-            <span className="hint">Návrh světa přes AI trvá zhruba minutu.</span>
-            <Button leftSection={<Sparkles size={14} />} onClick={() => interpret.mutate(draft.text)} disabled={!draft.text.trim() || busy} loading={interpret.isPending}>Navrhnout datový model</Button>
-          </div>
+    <>
+      <Panel icon={Globe} title="1. Popis firmy" subtitle="Posilovna, e-shop, autoservis, knihovna, škola… AI navrhne vlastní tabulky a vzorce chování a z nich vzniknou propojená data s příčinou k nalezení.">
+        <div className="row">
+          <span className="hint">Vzory:</span>
+          {(examples.data ?? []).map((ex) => (
+            <button key={ex.world_id} type="button" className="pill" aria-pressed={spec?.world_id === ex.world_id && draft.text === ex.source_text}
+              onClick={() => { update({ text: ex.source_text, spec: ex }); interpret.reset() }}>{ex.domain}</button>
+          ))}
+        </div>
+        <Textarea value={draft.text} onChange={(e) => update({ text: e.currentTarget.value })} autosize minRows={4} maxRows={14} aria-label="Popis firmy"
+          placeholder="Např. Síť posiloven ve 4 městech, ~3 500 členů s měsíční nebo roční permanentkou. Špička ve všední dny 17–19 h. V lednu boom nových členů, v létě útlum. Od září zdražila měsíční permanentka a odcházejí studenti." />
+        <div className="row between">
+          <span className="hint">Návrh přes AI trvá zhruba minutu. Data pak vzniknou během pár sekund.</span>
+          <Button leftSection={<Sparkles size={14} />} onClick={() => interpret.mutate(draft.text)} disabled={!draft.text.trim() || busy} loading={interpret.isPending}>Navrhnout datový model</Button>
         </div>
       </Panel>
 
-      {busy && <Loading title={edit.isPending ? 'Upravuji svět' : 'Navrhuji tabulky a vzorce'} text="AI čte popis a skládá datový model." timer since={since} />}
-      {interpret.isError && <ErrorNote title="Svět se nepodařilo navrhnout" error={interpret.error} onRetry={() => interpret.mutate(draft.text)} />}
+      {busy && <Loading title={edit.isPending ? 'Upravuji datový model' : 'Navrhuji tabulky a vzorce'} text="AI čte popis a skládá datový model." timer since={since} />}
+      {interpret.isError && <ErrorNote title="Datový model se nepodařilo navrhnout" error={interpret.error} onRetry={() => interpret.mutate(draft.text)} />}
 
       {spec && !busy && (
         <>
           {(spec.notes.length > 0 || spec.unsupported_parts.length > 0) && (
-            <Note tone={spec.unsupported_parts.length ? 'amber' : 'blue'} title={spec.unsupported_parts.length ? 'Svět je navržený, část popisu ale vyjádřit nešla' : 'Jak AI popis pochopila'}>
+            <Note tone={spec.unsupported_parts.length ? 'amber' : 'blue'} title={spec.unsupported_parts.length ? 'Model je navržený, část popisu ale vyjádřit nešla' : 'Jak AI popis pochopila'}>
               {spec.notes.map((n) => <div key={n}>{n}</div>)}
               {spec.unsupported_parts.length > 0 && <div><b>Vynecháno:</b> {spec.unsupported_parts.join(' · ')}</div>}
             </Note>
           )}
           <SpecView spec={spec} />
-          <Panel icon={Wand2} title="2. Upravit" subtitle="Větou („přidej tabulku reklamací“, „zdražení až od října“, „dvakrát víc zákazníků“), nebo přímo v JSON.">
-            <div className="stack">
-              <div className="row">
-                <TextInput className="grow" value={instruction} onChange={(e) => setInstruction(e.currentTarget.value)} placeholder="Co změnit…" aria-label="Úprava větou"
-                  onKeyDown={(e) => { if (e.key === 'Enter' && instruction.trim()) edit.mutate({ text: instruction, spec }) }} />
-                <Button variant="default" onClick={() => edit.mutate({ text: instruction, spec })} disabled={!instruction.trim()}>Upravit</Button>
-              </div>
-              {edit.isError && <ErrorNote title="Úprava se nepodařila" error={edit.error} />}
-              <Accordion variant="contained">
-                <Accordion.Item value="json"><Accordion.Control>Upravit JSON světa</Accordion.Control>
-                  <Accordion.Panel><JsonEditor spec={spec} onApply={(s) => update({ spec: s, runId: null })} /></Accordion.Panel>
-                </Accordion.Item>
-              </Accordion>
-            </div>
+          <Panel icon={Wand2} title="2. Upravit" subtitle="Větou („přidej tabulku reklamací“, „zdražení až od října“, „dvakrát víc zákazníků“), nebo přímo v JSON. Co nezmíníte, zůstane.">
+            <form className="row" onSubmit={(e) => { e.preventDefault(); if (instruction.trim()) edit.mutate({ text: instruction, spec }) }}>
+              <TextInput className="grow" value={instruction} onChange={(e) => setInstruction(e.currentTarget.value)} placeholder="Co změnit…" aria-label="Úprava větou" />
+              <Button type="submit" variant="default" leftSection={<Wand2 size={14} />} disabled={!instruction.trim()}>Upravit</Button>
+            </form>
+            {edit.isError && <ErrorNote title="Úprava se nepodařila" error={edit.error} />}
+            <Accordion variant="contained">
+              <Accordion.Item value="json"><Accordion.Control>Upravit JSON modelu</Accordion.Control>
+                <Accordion.Panel><JsonEditor spec={spec} onApply={(s) => update({ spec: s })} /></Accordion.Panel>
+              </Accordion.Item>
+            </Accordion>
           </Panel>
-          <div className="row end">
-            <Button size="md" leftSection={<Database size={16} />} onClick={() => create.mutate(spec)} loading={create.isPending}>3. Vytvořit data</Button>
+          {create.isPending && <Loading timer since={since} title="Vytvářím data" text="Generuje se svět, svět bez příčin a kontroly konzistence." />}
+          {create.isError && <ErrorNote title="Data se nepodařilo vytvořit" error={create.error} onRetry={() => create.mutate(spec)} />}
+          <div className="panel action-bar">
+            <div className="row">
+              <Tag>{spec.tables.length} tabulek</Tag><Tag>{spec.days} dní</Tag><Tag>změn: {spec.effects.length}</Tag>
+            </div>
+            <Button loading={create.isPending} onClick={() => create.mutate(spec)} rightSection={<ArrowRight size={15} />}>Vytvořit data</Button>
           </div>
-          {create.isError && <ErrorNote title="Data se nepodařilo vytvořit" error={create.error} />}
         </>
       )}
-
-      {draft.runId && !busy && <RunView runId={draft.runId} />}
-
-      {!spec && !busy && !draft.runId && (
-        <Empty icon={Globe} title="Zatím žádný svět">Napište popis firmy, nebo začněte od vzoru.</Empty>
-      )}
-
-      {(runs.data?.length ?? 0) > 0 && (
-        <Panel icon={History} title="Dřívější světy">
-          <div className="world-chips">
-            {runs.data!.map((r) => (
-              <button key={r.run_id} type="button" className={`chip ${r.run_id === draft.runId ? 'active' : ''}`}
-                onClick={() => { void worldApi.run(r.run_id).then((x) => update({ runId: r.run_id, spec: x.spec, text: x.spec.source_text })) }}>
-                {r.name} <span className="hint">{r.domain}, {new Date(r.created).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
-              </button>
-            ))}
-          </div>
-        </Panel>
-      )}
-    </div>
+    </>
   )
 }

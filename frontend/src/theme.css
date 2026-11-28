@@ -769,7 +769,7 @@ body {
   margin: 2px 0;
 }
 
-/* ---------- Libovolný obor (WorldPage) ---------- */
+/* ---------- Jiný obor (components/World.tsx) ---------- */
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .mono textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.78rem; }
 .small { font-size: 0.75rem; }

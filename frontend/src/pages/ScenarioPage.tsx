@@ -1,4 +1,5 @@
-// Scénář – dvě cesty: „z pár vět“ (rovnou dataset) nebo krok po kroku (text → interpretace → úprava → generování).  Vlastník: David.  Zadání: docs/tasks/03_david_ui.md
+// Scénář – tři cesty: „z pár vět“ (rovnou dataset), krok po kroku (text → interpretace → úprava → generování)
+// a jiný obor než síť prodejen (AI navrhne vlastní datový model, components/World.tsx).  Vlastník: David.  Zadání: docs/tasks/03_david_ui.md
 import { Accordion, Button, NumberInput, SegmentedControl, Select, TextInput, Textarea } from '@mantine/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, CalendarRange, MessageSquareText, PenLine, Plus, Settings2, Sparkles, Undo2, Wand2 } from 'lucide-react'
@@ -9,6 +10,8 @@ import type { RunResult, Scenario, ScenarioEvent, StoryResult } from '../api/typ
 import Dictation, { joinText } from '../components/Dictation.tsx'
 import EventEditor, { Timeline } from '../components/EventEditor.tsx'
 import { ErrorNote, Loading, Note, PageHeader, Panel, Tag } from '../components/ui.tsx'
+import { WorldBuilder } from '../components/World.tsx'
+import { worldRunId } from '../api/world.ts'
 import { COMPANY_FIELDS, EVENT_KINDS, brokenEvents, describeChanges, entityLabel, isValidDate } from '../events.ts'
 import { CREATE_KEY, STORY_KEY, useLastMutation } from '../generation.ts'
 import { useRunState } from '../RunState.tsx'
@@ -76,6 +79,8 @@ export default function ScenarioPage() {
   const queryClient = useQueryClient()
   const examples = useQuery({ queryKey: ['examples'], queryFn: api.examples })
   const [mode, setMode] = useState(draft.mode)
+  const [worldText, setWorldText] = useState<string | undefined>()   // text předaný z „Z pár vět“ do „Jiný obor“
+  const toWorld = (text: string) => { setWorldText(text); setMode('world') }
   const [quickText, setQuickText] = useState(draft.quick)
   const [story, setStory] = useState(draft.story)
   const [scenario, setScenario] = useState<Scenario | null>(draft.scenario)
@@ -90,10 +95,10 @@ export default function ScenarioPage() {
   const replaceScenario = (next: Scenario) => { setScenario(next); setOpenEvent(null); setRevision((r) => r + 1) }
   // vybraný případ (horní lišta): prázdný formulář začne jeho scénářem; rozpracovaný koncept se nepřepisuje,
   // jen se nabídne načtení (viz upozornění v režimu Krok po kroku)
-  const selected = useQuery({ queryKey: ['run', runId], queryFn: () => api.run(runId), enabled: !!runId })
+  const selected = useQuery({ queryKey: ['run', runId], queryFn: () => api.run(runId), enabled: !!runId && !worldRunId(runId) })
   useEffect(() => {
     if (scenario || !examples.data?.length) return
-    if (runId && !selected.data && !selected.isError) return          // počkat na scénář vybraného případu
+    if (runId && !worldRunId(runId) && !selected.data && !selected.isError) return          // počkat na scénář vybraného případu
     const first = selected.data?.scenario ?? examples.data.find((s) => s.scenario_id === 'supplier_delay') ?? examples.data[0]
     setScenario(structuredClone(first))
     setStory(first.interpretation.source_text)
@@ -164,8 +169,8 @@ export default function ScenarioPage() {
 
   return (
     <>
-      <PageHeader icon={PenLine} title="Scénář" subtitle="Popište, co se ve firmě stalo. Aplikace nasimuluje firmu den po dni a vytvoří propojená data, ve kterých ten příběh jde dohledat.">
-        <SegmentedControl value={mode} onChange={setMode} data={[{ value: 'quick', label: 'Z pár vět' }, { value: 'manual', label: 'Krok po kroku' }]} />
+      <PageHeader icon={PenLine} title="Scénář" subtitle="Popište, co se ve firmě stalo. Aplikace nasimuluje firmu den po dni a vytvoří propojená data, ve kterých ten příběh jde dohledat. Síť prodejen má hotový model, pro jiný obor (posilovna, e-shop, servis…) navrhne datový model AI.">
+        <SegmentedControl value={mode} onChange={setMode} data={[{ value: 'quick', label: 'Z pár vět' }, { value: 'manual', label: 'Krok po kroku' }, { value: 'world', label: 'Jiný obor' }]} />
       </PageHeader>
 
       {mode === 'quick' && <>
@@ -188,6 +193,14 @@ export default function ScenarioPage() {
         {quickResult && !quickPending && (
           <Panel title="Data jsou vytvořená" subtitle="Takhle jsme zadání pochopili:">
             <Interpretation scenario={quickResult.scenario} />
+            {quickResult.scenario.interpretation.status !== 'supported' && (
+              <Note tone="blue" title="Nejde o síť prodejen?">
+                <div className="row between">
+                  <span>V režimu Jiný obor navrhne AI tabulky a vzorce přímo pro tuhle firmu, nic se nevynechá.</span>
+                  <Button size="compact-sm" variant="default" onClick={() => toWorld(quickResult.scenario.interpretation.source_text)} rightSection={<ArrowRight size={13} />}>Zkusit jako jiný obor</Button>
+                </div>
+              </Note>
+            )}
             {quickResult.scenario.events.length > 0 ? <Timeline scenario={quickResult.scenario} /> : <p className="body-text">Žádná událost, vznikl klidný svět bez zásahů.</p>}
             <div className="row end">
               <Button variant="default" onClick={() => setMode('manual')}>Upravit parametry</Button>
@@ -197,6 +210,8 @@ export default function ScenarioPage() {
           </Panel>
         )}
       </>}
+
+      {mode === 'world' && <WorldBuilder key={worldText} initialText={worldText} />}
 
       {mode === 'manual' && (
         examples.isError ? <ErrorNote title="Vzorové scénáře se nepodařilo načíst" error={examples.error} onRetry={() => void examples.refetch()} />

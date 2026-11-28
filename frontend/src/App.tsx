@@ -1,8 +1,8 @@
 // Kostra aplikace. Vlastník: David. Zadání: docs/tasks/03_david_ui.md
-import { ActionIcon, AppShell, Badge, Burger, Group, Loader, Select, useComputedColorScheme, useMantineColorScheme } from '@mantine/core'
+import { ActionIcon, AppShell, Badge, Burger, Button, Group, Loader, Select, useComputedColorScheme, useMantineColorScheme } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
 import { useQuery } from '@tanstack/react-query'
-import { Bot, Database, FlaskConical, Globe, House, Moon, PenLine, Search, SearchCheck, Settings, Sun } from 'lucide-react'
+import { Bot, Database, FlaskConical, House, Moon, PenLine, Search, SearchCheck, Settings, Sun } from 'lucide-react'
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { Link, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 
@@ -13,7 +13,8 @@ import InvestigationPage from './pages/InvestigationPage.tsx'
 import LabPage from './pages/LabPage.tsx'
 import ScenarioPage from './pages/ScenarioPage.tsx'
 import SettingsPage from './pages/SettingsPage.tsx'
-import WorldPage from './pages/WorldPage.tsx'
+import { WorldData } from './components/World.tsx'
+import { worldApi, worldRunId, WORLD_PREFIX } from './api/world.ts'
 import { RunStateProvider, useRunState } from './RunState.tsx'
 import ErrorBoundary from './ErrorBoundary.tsx'
 import { Empty, ErrorNote } from './components/ui.tsx'
@@ -30,7 +31,6 @@ const NAV = [
   { to: '/investigation', label: 'Vyšetřování dat', icon: Search },
   { to: '/lab', label: 'Lab', icon: FlaskConical },
   { to: '/agent', label: 'Agent', icon: Bot },
-  { to: '/world', label: 'Libovolný obor', icon: Globe },
   { to: '/settings', label: 'Nastavení', icon: Settings },
 ]
 
@@ -73,7 +73,12 @@ function Shell() {
   // mock umí vrátit stejný běh dvakrát a Select na duplicitě spadne
   const demo = useDemo()
   const isDemo = (id: string) => !!demo.data && id === demo.data.run_id
-  const options = [...new Map((runs.data ?? []).map((run) => [run.run_id, run])).values()].map((run) => ({ value: run.run_id, label: runLabel(run, { demoRunId: demo.data?.run_id }) }))
+  const retailOptions = [...new Map((runs.data ?? []).map((run) => [run.run_id, run])).values()].map((run) => ({ value: run.run_id, label: runLabel(run, { demoRunId: demo.data?.run_id }) }))
+  // světy z jiného oboru (Scénář → Jiný obor) jsou ve stejném výběru, jen s předponou world: v URL
+  const worldRuns = useQuery({ queryKey: ['world-runs'], queryFn: worldApi.runs, enabled: !USE_MOCK })
+  const worldOptions = (worldRuns.data ?? []).map((run) => ({ value: `${WORLD_PREFIX}${run.run_id}`, label: `${run.name} (${run.domain})` }))
+  const options = worldOptions.length ? [{ group: 'Síť prodejen', items: retailOptions }, { group: 'Jiný obor', items: worldOptions }] : retailOptions
+  const worldId = worldRunId(runId)
   const selectRun = (id: string | null) => { if (id) { setRunId(id); if (USE_MOCK) setMockRun(id) } }
   // po dokončeném generování vybrat nový běh, ať je uživatel kdekoli. Čte SKUTEČNOU aktuální adresu
   // (window.location), ne tu z posledního vykreslení: když Scénář mezitím přešel na Data, zůstane se na Datech
@@ -106,6 +111,8 @@ function Shell() {
               withScrollArea={false} classNames={{ dropdown: 'run-dropdown' }}
               renderOption={({ option }) => {
                 const run = runs.data?.find((item) => item.run_id === option.value)
+                const world = worldRuns.data?.find((item) => `${WORLD_PREFIX}${item.run_id}` === option.value)
+                if (world) return <div><div>{option.label}</div><div className="hint">seed {world.seed}, {world.created.slice(0, 16).replace('T', ' ')}</div></div>
                 return (
                   <div>
                     <div>{option.label}</div>
@@ -136,15 +143,16 @@ function Shell() {
           {runs.isError && <ErrorNote title="Backend neodpovídá, seznam běhů nelze načíst" error={runs.error} onRetry={() => void runs.refetch()} />}
           <ErrorBoundary resetKey={location.pathname + location.search}>
             {needsRun && runId && isDemo(runId) && <DemoBanner />}
-            {needsRun && runId && <OutdatedBanner runId={runId} />}
-            {needsRun && !runId ? (
+            {needsRun && runId && !worldId && <OutdatedBanner runId={runId} />}
+            {worldId && WORLD_LIMITED.some((path) => location.pathname.startsWith(path)) ? (
+              <WorldLimited search={location.search} />
+            ) : needsRun && !runId ? (
               <NoCaseYet hasRuns={(runs.data?.length ?? 0) > 0} />
             ) : (
               <Routes>
                 <Route path="/" element={<HomePage />} />
                 <Route path="/scenario" element={<ScenarioPage />} />
-                <Route path="/world" element={<WorldPage />} />
-                <Route path="/data" element={<DataPage key={runId} />} />
+                <Route path="/data" element={worldId ? <WorldData key={worldId} runId={worldId} /> : <DataPage key={runId} />} />
                 <Route path="/investigation" element={<InvestigationPage key={runId} />} />
                 <Route path="/lab" element={<LabPage key={runId} />} />
                 <Route path="/agent" element={<AgentPage />} />
@@ -156,5 +164,17 @@ function Shell() {
         </div>
       </AppShell.Main>
     </AppShell>
+  )
+}
+
+// U světa z jiného oboru zatím běží jen Data (tabulky, SQL, odhalení pravdy); analýzy počítají s modelem sítě prodejen.
+const WORLD_LIMITED = ['/investigation', '/lab', '/agent']
+function WorldLimited({ search }: { search: string }) {
+  return (
+    <Empty icon={Search} title="Pro jiný obor tahle stránka zatím není"
+      action={<Link to={{ pathname: '/data', search }}><Button>Prozkoumat data</Button></Link>}>
+      Vybraný případ je z jiného oboru než síť prodejen a má vlastní datový model. Vyšetřování, Lab a Agent zatím umí jen síť prodejen.
+      Na stránce Data jsou tabulky, průběh v čase, vlastní SQL a odhalení skutečné příčiny.
+    </Empty>
   )
 }
