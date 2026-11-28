@@ -231,3 +231,12 @@ def test_scenario_from_text_and_edit_without_llm(monkeypatch):
     assert r.status_code == 200, r.text
     assert [e["type"] for e in r.json()["events"]] == ["competitor_price_war", "marketing_campaign"]
     assert client.post("/api/scenario/edit", json={"instruction": " ", "scenario": sc}).status_code == 422
+
+
+def test_same_text_same_scenario_on_every_endpoint(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "none")
+    text = {"text": "Síť 12 prodejen. Od května dodavatel mléka dodává pozdě."}
+    a = client.post("/api/interpret", json=text).json()
+    b = client.post("/api/scenario/from-text", json=text).json()
+    for key in ("seed", "difficulty", "company", "period", "events"):
+        assert a[key] == b[key], key

@@ -186,13 +186,8 @@ def interpret(body: InterpretIn) -> dict:
     `base` = aktuální nastavení ve formuláři; text ho přepíše jen tam, kde něco uvádí."""
     from story2data.story import scenario_from_story
 
-    base = body.base
-    if base is None:
-        examples = sorted(config.EXAMPLES_DIR.glob("*.json"))
-        if not examples:
-            raise HTTPException(503, "Není dostupný výchozí scénář")
-        base = Scenario.load(str(examples[0]))
-    base = base.model_copy(update={"scenario_id": "pribeh"})   # vlastní příběh, ne vzor
+    # bez base stejné výchozí nastavení jako /api/story a /api/scenario/from-text (ne první vzor = combo, seed 7)
+    base = (body.base or Scenario(scenario_id="pribeh")).model_copy(update={"scenario_id": "pribeh"})
     try:
         return to_json(scenario_from_story(body.text, base))
     except NotImplementedError as exc:

@@ -196,3 +196,40 @@ def test_edit_llm_path_keeps_unmentioned_settings(monkeypatch):
     assert sc.company.n_stores == 24 and sc.company.n_regions == base.company.n_regions
     assert sc.period == base.period and [e.type for e in sc.events] == ["supplier_delay"]
     assert sc.interpretation.status == "supported" and sc.interpretation.notes == ["prodejen 24", "zpoždění 4 dny, kampaň odebrána"]
+
+
+# ---------------------------------------------------------------- vstup -> data: co uživatel napíše, to dostane
+def _delay_supplier(sc):
+    ev = next(e for e in sc.events if e.type == "supplier_delay")
+    return ev.params["supplier_id"], story._supplier_profile(build_baseline(sc))[ev.params["supplier_id"]][1]
+
+
+def test_one_city_does_not_shrink_the_network():
+    sc = story.scenario_from_story("Síť 20 prodejen, jedna z nich je v Brně. Od března dodavatel nápojů dodává pozdě.")
+    assert (sc.company.n_regions, sc.company.n_stores) == (4, 20)
+    assert any("1 z 4 regionů" in n for n in sc.interpretation.notes)
+    listed = story.scenario_from_story("Firma má 3 prodejny: v Praze, v Brně a v Plzni. Od března dodavatel nápojů dodává pozdě.")
+    assert (listed.company.n_regions, listed.company.n_stores) == (3, 3)      # vyjmenované prodejny = celá síť
+
+
+def test_new_story_does_not_inherit_previous_company():
+    old = story.scenario_from_story("Firma má 3 prodejny: v Praze, v Brně a v Plzni. Od března dodavatel nápojů dodává pozdě.")
+    text = "Řetězec s 20 prodejnami. Konkurence od dubna zlevní o 15 %."
+    assert story.scenario_from_story(text, old).run_id() == story.scenario_from_story(text).run_id()
+
+
+def test_edit_keeps_event_on_supplier_of_the_same_goods():
+    sc = story.scenario_from_story("Od března dodavatel mléka začne postupně dodávat pozdě.")
+    assert "Mléčné" in _delay_supplier(sc)[1]
+    for instruction in ("seed 7", "10 kategorií", "30 prodejen"):
+        edited = story.edit_scenario(instruction, sc)
+        assert "Mléčné" in _delay_supplier(edited)[1], instruction             # pořád „dodavatel mléka“
+    moved = story.edit_scenario("seed 7", sc)
+    assert any("přesunuto" in n for n in moved.interpretation.notes)
+
+
+def test_edit_adds_city_without_shrinking():
+    sc = story.scenario_from_story("Síť 6 prodejen ve 3 regionech. Od března dodavatel nápojů dodává pozdě.")
+    edited = story.edit_scenario("přidej prodejnu v Ostravě", sc)
+    assert edited.company.n_regions >= 3 and edited.company.n_stores >= 6
+    assert "Ostrava" in build_baseline(edited).stores["city"].tolist()
